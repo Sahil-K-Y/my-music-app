@@ -102,6 +102,7 @@ fun LibraryScreen(
     bottomPadding: Dp,
     onAvatarClick: () -> Unit,
     onOpenYtLogin: () -> Unit,
+    onOpenSpotifyLogin: () -> Unit,
     onSyncYt: () -> Unit,
     onOpenLinkDialog: () -> Unit,
     onSearchClick: () -> Unit,
@@ -265,67 +266,88 @@ fun LibraryScreen(
             }
         }
 
-        // Sleek YouTube Music account connect / sync bar
+        // Connected Accounts strip (YouTube Music + Spotify Login & Import)
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(start = SpotifyTokens.Gutter, end = SpotifyTokens.Gutter, top = 10.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (ytAccountState.isSignedIn) Color(0xFF0E1D13) else Color(0xFF161616))
-                .border(
-                    0.6.dp,
-                    if (ytAccountState.isSignedIn) SpotifyTokens.Green.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.08f),
-                    RoundedCornerShape(8.dp),
-                )
-                .pressScale(0.98f)
-                .clickable {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (ytAccountState.isSignedIn) {
-                        if (!ytSyncing) onSyncYt()
-                    } else {
-                        onOpenYtLogin()
-                    }
-                }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(start = SpotifyTokens.Gutter, end = SpotifyTokens.Gutter, top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .weight(1.35f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (ytAccountState.isSignedIn) Color(0xFF0E1D13) else Color(0xFF161616))
+                    .border(
+                        0.6.dp,
+                        if (ytAccountState.lastError != null) SpotifyTokens.Error.copy(alpha = 0.7f)
+                        else if (ytAccountState.isSignedIn) SpotifyTokens.Green.copy(alpha = 0.45f)
+                        else Color.White.copy(alpha = 0.08f),
+                        RoundedCornerShape(8.dp),
+                    )
+                    .pressScale(0.97f)
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (ytAccountState.isSignedIn && ytAccountState.lastError == null) {
+                            if (!ytSyncing) onSyncYt()
+                        } else {
+                            onOpenYtLogin()
+                        }
+                    }
+                    .padding(horizontal = 11.dp, vertical = 9.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (ytAccountState.isSignedIn) "YT Music" else "YT Music Login",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        when {
+                            ytAccountState.lastError != null -> "Fix"
+                            ytAccountState.isSignedIn -> if (ytSyncing) "…" else "Sync"
+                            else -> "Sign in"
+                        },
+                        color = if (ytAccountState.lastError != null) SpotifyTokens.Error else SpotifyTokens.Green,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
                 Text(
-                    if (ytAccountState.isSignedIn) {
-                        ytAccountState.displayName
-                    } else {
-                        "Connect YouTube Music account"
+                    when {
+                        ytAccountState.lastError != null -> "Session expired"
+                        ytSyncing -> "Syncing library…"
+                        ytAccountState.isSignedIn ->
+                            "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} pl • ${ytAccountState.syncedAlbumCount} alb"
+                        else -> "Sync likes, playlists & feed"
                     },
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    if (ytAccountState.isSignedIn) {
-                        if (ytSyncing) "Syncing likes & playlists…"
-                        else "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} playlists • tap to sync"
-                    } else {
-                        "Sync your Likes, Playlists & live Likes locally"
-                    },
-                    color = if (ytAccountState.isSignedIn) SpotifyTokens.Green.copy(alpha = 0.85f) else SpotifyTokens.TextSecondary,
-                    fontSize = 11.5.sp,
+                    color = if (ytAccountState.lastError != null) SpotifyTokens.Error else SpotifyTokens.TextSecondary,
+                    fontSize = 10.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                if (ytAccountState.isSignedIn) {
-                    if (ytSyncing) "…" else "Sync"
-                } else {
-                    "Sign in"
-                },
-                color = SpotifyTokens.Green,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(start = 10.dp),
-            )
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF161616))
+                    .border(0.6.dp, SpotifyTokens.Green.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                    .pressScale(0.97f)
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenSpotifyLogin()
+                    }
+                    .padding(horizontal = 11.dp, vertical = 9.dp),
+            ) {
+                Text("Spotify", color = SpotifyTokens.Green, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text("Login & Import", color = SpotifyTokens.TextSecondary, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
 
         Row(

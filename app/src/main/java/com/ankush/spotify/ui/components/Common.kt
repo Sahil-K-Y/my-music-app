@@ -733,6 +733,7 @@ fun ProfileDrawer(
     ytSyncing: Boolean,
     onDismiss: () -> Unit,
     onOpenYtLogin: () -> Unit,
+    onOpenSpotifyLogin: () -> Unit,
     onSyncYt: () -> Unit,
     onSignOutYt: () -> Unit,
     onOpenLink: () -> Unit,
@@ -791,7 +792,9 @@ fun ProfileDrawer(
                         .background(if (ytAccountState.isSignedIn) Color(0xFF0E1D13) else Color(0xFF222222))
                         .border(
                             0.7.dp,
-                            if (ytAccountState.isSignedIn) SpotifyTokens.Green.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f),
+                            if (ytAccountState.lastError != null) SpotifyTokens.Error.copy(alpha = 0.65f)
+                            else if (ytAccountState.isSignedIn) SpotifyTokens.Green.copy(alpha = 0.5f)
+                            else Color.White.copy(alpha = 0.08f),
                             RoundedCornerShape(10.dp),
                         )
                         .padding(12.dp),
@@ -799,15 +802,16 @@ fun ProfileDrawer(
                 ) {
                     if (ytAccountState.isSignedIn) {
                         Text(
-                            "YouTube Music Connected",
-                            color = SpotifyTokens.Green,
+                            if (ytAccountState.lastError != null) "YouTube Music Needs Re-Login" else "YouTube Music Connected",
+                            color = if (ytAccountState.lastError != null) SpotifyTokens.Error else SpotifyTokens.Green,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} playlists",
+                            ytAccountState.lastError
+                                ?: "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} playlists • ${ytAccountState.syncedAlbumCount} albums • ${ytAccountState.syncedArtistCount} artists",
                             color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
@@ -815,11 +819,21 @@ fun ProfileDrawer(
                                     .clip(SpotifyTokens.PillShape)
                                     .background(SpotifyTokens.Green)
                                     .pressScale(0.93f)
-                                    .clickable { if (!ytSyncing) onSyncYt() }
+                                    .clickable {
+                                        if (ytAccountState.lastError != null) {
+                                            onDismiss(); onOpenYtLogin()
+                                        } else if (!ytSyncing) {
+                                            onSyncYt()
+                                        }
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 6.dp),
                             ) {
                                 Text(
-                                    if (ytSyncing) "Syncing…" else "Sync now",
+                                    when {
+                                        ytAccountState.lastError != null -> "Re-login"
+                                        ytSyncing -> "Syncing…"
+                                        else -> "Sync now"
+                                    },
                                     color = Color.Black,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -844,7 +858,7 @@ fun ProfileDrawer(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "Sync your Likes & Playlists locally and like songs live.",
+                            "Sync feed, Likes, Playlists, Albums, Artists, History & live writes.",
                             color = SpotifyTokens.TextSecondary,
                             fontSize = 11.5.sp,
                         )
@@ -860,10 +874,30 @@ fun ProfileDrawer(
                         }
                     }
                 }
+                // Spotify Login & Import card
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1F1F1F))
+                        .border(0.6.dp, SpotifyTokens.Green.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                        .pressScale(0.98f)
+                        .clickable { onDismiss(); onOpenSpotifyLogin() }
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text("Spotify Login & Import", color = SpotifyTokens.Green, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Import playlists & likes from Spotify (plays ad-free via YT Music).",
+                        color = SpotifyTokens.TextSecondary,
+                        fontSize = 11.sp,
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
                 HorizontalDivider(color = SpotifyTokens.Divider)
                 Spacer(Modifier.height(6.dp))
-                SheetRow(Icons.Rounded.Link, "Open YouTube Music link", "Play song or import playlist", SpotifyTokens.Green) { onDismiss(); onOpenLink() }
+                SheetRow(Icons.Rounded.Link, "Paste YT Music / Spotify link", "Play song or import playlist", SpotifyTokens.Green) { onDismiss(); onOpenLink() }
                 SheetRow(Icons.Outlined.History, "Recents", "Your listening history") { onDismiss(); onOpenHistory() }
                 SheetRow(Icons.Outlined.DownloadForOffline, "Downloads", "Saved offline songs") { onDismiss(); onOpenDownloads() }
                 SheetRow(Icons.Outlined.FolderOpen, "Local files", "Audio stored on this phone") { onDismiss(); onOpenLocalFiles() }
@@ -879,6 +913,7 @@ fun ProfileDrawer(
 fun CreateSheet(
     onDismiss: () -> Unit,
     onCreatePlaylist: () -> Unit,
+    onOpenSpotifyLogin: () -> Unit,
     onOpenLink: () -> Unit,
     onOpenLocalFiles: () -> Unit,
     onOpenDownloads: () -> Unit,
@@ -897,11 +932,14 @@ fun CreateSheet(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
             )
-            SheetRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Playlist", "Build a playlist with songs") {
+            SheetRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Playlist", "Syncs with YouTube Music when signed in") {
                 onDismiss(); onCreatePlaylist()
             }
-            SheetRow(Icons.Rounded.Link, "Import from YouTube Music", "Paste a song, playlist, or artist link", SpotifyTokens.Green) {
+            SheetRow(Icons.Rounded.Link, "Import link (YT Music or Spotify)", "Paste a song, album, or playlist URL", SpotifyTokens.Green) {
                 onDismiss(); onOpenLink()
+            }
+            SheetRow(Icons.Rounded.Share, "Spotify Login & Import", "Sign in to import Spotify playlists & likes", SpotifyTokens.Green) {
+                onDismiss(); onOpenSpotifyLogin()
             }
             SheetRow(Icons.Outlined.DownloadForOffline, "Downloads", "Listen offline without internet") {
                 onDismiss(); onOpenDownloads()
@@ -924,8 +962,10 @@ fun SongMenuSheet(
     onDismiss: () -> Unit,
     onToggleLike: () -> Unit,
     onAddToPlaylist: () -> Unit,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    onStartRadio: (() -> Unit)? = null,
     onOpenArtist: () -> Unit,
     onDownload: () -> Unit,
     onOpenEqualizer: () -> Unit,
@@ -956,8 +996,14 @@ fun SongMenuSheet(
                 onToggleLike(); onDismiss()
             }
             SheetRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", null) { onDismiss(); onAddToPlaylist() }
+            if (onRemoveFromPlaylist != null) {
+                SheetRow(Icons.Rounded.DeleteOutline, "Remove from this playlist", null, SpotifyTokens.Error) { onRemoveFromPlaylist(); onDismiss() }
+            }
             SheetRow(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next", null) { onPlayNext(); onDismiss() }
             SheetRow(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", null) { onAddToQueue(); onDismiss() }
+            if (!song.isLocal && onStartRadio != null) {
+                SheetRow(Icons.Outlined.Equalizer, "Start song radio", "Auto-queue similar tracks", SpotifyTokens.Green) { onStartRadio(); onDismiss() }
+            }
             if (!song.isLocal) {
                 SheetRow(Icons.Rounded.Search, "View artist", song.artist) { onDismiss(); onOpenArtist() }
                 SheetRow(
@@ -1233,11 +1279,14 @@ fun SheetRow(
 fun YouTubeLinkDialog(
     onDismiss: () -> Unit,
     onOpenSongOrPlaylist: (String, Boolean) -> Unit,
+    onOpenSpotifyLogin: () -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
     var urlText by remember { mutableStateOf("") }
-    val parsed = remember(urlText) { com.ankush.spotify.data.YouTubeMusicEngine.parseYouTubeLink(urlText) }
+    val parsedYt = remember(urlText) { com.ankush.spotify.data.YouTubeMusicEngine.parseYouTubeLink(urlText) }
+    val parsedSpotify = remember(urlText) { com.ankush.spotify.data.SpotifyImportClient.parseSpotifyLink(urlText) }
+    val hasValid = parsedYt != null || parsedSpotify != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1247,20 +1296,20 @@ fun YouTubeLinkDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Link, null, tint = SpotifyTokens.Green, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("YouTube Music link", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("YT Music / Spotify Link", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Paste a YouTube or YouTube Music song, playlist, or artist link to play it directly or import it to Your Library.",
+                    "Paste any YouTube Music or Spotify song, playlist, album, or artist link. Spotify tracks play ad-free via YouTube Music.",
                     color = SpotifyTokens.TextSecondary,
                     fontSize = 13.sp,
                 )
                 OutlinedTextField(
                     value = urlText,
                     onValueChange = { urlText = it },
-                    placeholder = { Text("https://music.youtube.com/watch?v=...", color = SpotifyTokens.TextMuted, fontSize = 13.sp) },
+                    placeholder = { Text("https://music.youtube.com/... or open.spotify.com/...", color = SpotifyTokens.TextMuted, fontSize = 12.5.sp) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = SpotifyTokens.Green,
@@ -1296,11 +1345,15 @@ fun YouTubeLinkDialog(
                         Spacer(Modifier.width(6.dp))
                         Text("Paste", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    if (parsed != null) {
-                        val badge = when (parsed) {
-                            is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Video -> "Song detected"
-                            is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Playlist -> "Playlist detected"
-                            is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Artist -> "Artist detected"
+                    if (hasValid) {
+                        val badge = when {
+                            parsedYt is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Video -> "YT song"
+                            parsedYt is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Playlist -> "YT playlist"
+                            parsedYt is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Artist -> "YT artist"
+                            parsedSpotify is com.ankush.spotify.data.ParsedSpotifyLink.Track -> "Spotify song"
+                            parsedSpotify is com.ankush.spotify.data.ParsedSpotifyLink.Playlist -> "Spotify playlist"
+                            parsedSpotify is com.ankush.spotify.data.ParsedSpotifyLink.Album -> "Spotify album"
+                            else -> "Valid link"
                         }
                         Box(
                             Modifier
@@ -1313,7 +1366,7 @@ fun YouTubeLinkDialog(
                         }
                     }
                 }
-                if (parsed is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Playlist) {
+                if (parsedYt is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Playlist) {
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1331,11 +1384,27 @@ fun YouTubeLinkDialog(
                         Text("Import Playlist to Library", color = SpotifyTokens.Green, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(SpotifyTokens.PillShape)
+                        .background(SpotifyTokens.Card)
+                        .pressScale(0.96f)
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDismiss()
+                            onOpenSpotifyLogin()
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("Or open Spotify Login & Import", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         },
         confirmButton = {
             TextButton(
-                enabled = parsed != null,
+                enabled = hasValid,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenSongOrPlaylist(urlText, false)
@@ -1343,8 +1412,13 @@ fun YouTubeLinkDialog(
                 },
             ) {
                 Text(
-                    if (parsed is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Video) "Play" else "Open",
-                    color = if (parsed != null) SpotifyTokens.Green else SpotifyTokens.TextMuted,
+                    when {
+                        parsedYt is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Video -> "Play"
+                        parsedSpotify is com.ankush.spotify.data.ParsedSpotifyLink.Track -> "Play ad-free"
+                        parsedSpotify != null -> "Import"
+                        else -> "Open"
+                    },
+                    color = if (hasValid) SpotifyTokens.Green else SpotifyTokens.TextMuted,
                     fontWeight = FontWeight.Bold,
                 )
             }

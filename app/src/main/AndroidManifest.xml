@@ -62,6 +62,17 @@
                 <data android:scheme="https" android:host="m.youtube.com" android:pathPrefix="/watch" />
                 <data android:scheme="https" android:host="m.youtube.com" android:pathPrefix="/playlist" />
             </intent-filter>
+            <!-- Open Spotify song/playlist/album links for ad-free import & play -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="open.spotify.com" android:pathPrefix="/track" />
+                <data android:scheme="https" android:host="open.spotify.com" android:pathPrefix="/playlist" />
+                <data android:scheme="https" android:host="open.spotify.com" android:pathPrefix="/album" />
+                <data android:scheme="https" android:host="open.spotify.com" android:pathPrefix="/intl-" />
+                <data android:scheme="https" android:host="spotify.link" />
+            </intent-filter>
         </activity>
 
         <service

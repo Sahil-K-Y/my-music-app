@@ -7,6 +7,7 @@ import com.ankush.spotify.data.LyricsRepository
 import com.ankush.spotify.data.OfflineDownloadManager
 import com.ankush.spotify.data.OkHttpNewPipeDownloader
 import com.ankush.spotify.data.SettingsStore
+import com.ankush.spotify.data.SpotifyImportClient
 import com.ankush.spotify.data.YouTubeMusicAccountClient
 import com.ankush.spotify.data.YouTubeMusicAuthManager
 import com.ankush.spotify.data.YouTubeMusicEngine
@@ -23,6 +24,8 @@ class SpotifyApp : Application() {
         private set
     lateinit var engine: YouTubeMusicEngine
         private set
+    lateinit var spotifyImport: SpotifyImportClient
+        private set
     lateinit var ytAuth: YouTubeMusicAuthManager
         private set
     lateinit var ytAccount: YouTubeMusicAccountClient
@@ -38,9 +41,10 @@ class SpotifyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ytAuth = YouTubeMusicAuthManager(this)
         runCatching {
             NewPipe.init(
-                OkHttpNewPipeDownloader(),
+                OkHttpNewPipeDownloader(cookieProvider = { ytAuth.cookie }),
                 Localization("en", "IN"),
                 ContentCountry("IN"),
             )
@@ -48,7 +52,7 @@ class SpotifyApp : Application() {
         database = LocalDatabase(this)
         settings = SettingsStore(this)
         engine = YouTubeMusicEngine()
-        ytAuth = YouTubeMusicAuthManager(this)
+        spotifyImport = SpotifyImportClient(engine)
         ytAccount = YouTubeMusicAccountClient(ytAuth)
         lyrics = LyricsRepository()
         downloads = OfflineDownloadManager(this, database, engine, settings)

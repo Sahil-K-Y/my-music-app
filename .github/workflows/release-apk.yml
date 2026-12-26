@@ -37,11 +37,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v2.3.0 >/dev/null 2>&1; then
-            gh release upload v2.3.0 release-assets/*.apk --clobber
+          if gh release view v2.4.0 >/dev/null 2>&1; then
+            gh release upload v2.4.0 release-assets/*.apk --clobber
           else
-            gh release create v2.3.0 release-assets/*.apk \
+            gh release create v2.4.0 release-assets/*.apk \
               --target main \
-              --title "Spotify v2.3.0" \
-              --notes "Added in-app YouTube Music account sign-in (local-only cookies), automatic Liked Songs & Playlists sync, live Like/Unlike sync back to YouTube Music, authentic Spotify AMOLED color extraction, translucent quick-pick cards, collapsing playlist/artist headers with parallax, vivid lyrics card tint, and smooth track-change artwork transitions."
+              --title "Spotify v2.4.0" \
+              --notes "Full YouTube Music InnerTube account integration (live ytcfg VISITOR_DATA/dataSyncId/clientVersion extraction, multi-page sync for Likes/Playlists/Albums/Artists/History, personalized FEmusic_home feed, two-way create/delete/rename/add/remove playlists, artist Subscribe/Follow sync, live Like/Unlike, radio queues, authenticated NewPipe streams) plus in-app Spotify Login & Playlist/Likes Importer (plays ad-free via YouTube Music) and Spotify link auto-detect/deep links."
           fi

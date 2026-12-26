@@ -126,7 +126,9 @@ fun SearchScreen(
     onOpenYouTubeLink: (String, Boolean) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
-    val parsedLink = remember(query) { YouTubeMusicEngine.parseYouTubeLink(query) }
+    val parsedYt = remember(query) { YouTubeMusicEngine.parseYouTubeLink(query) }
+    val parsedSpotify = remember(query) { com.ankush.spotify.data.SpotifyImportClient.parseSpotifyLink(query) }
+    val hasDetectedLink = parsedYt != null || parsedSpotify != null
 
     Column(
         modifier = Modifier
@@ -161,7 +163,7 @@ fun SearchScreen(
                     .background(Color(0xFF1A1A1A))
                     .pressScale(0.90f),
             ) {
-                Icon(Icons.Rounded.Link, "Open YouTube Music link", tint = Color.White, modifier = Modifier.size(21.dp))
+                Icon(Icons.Rounded.Link, "Import YouTube Music or Spotify link", tint = Color.White, modifier = Modifier.size(21.dp))
             }
         }
 
@@ -182,9 +184,9 @@ fun SearchScreen(
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) {
                     Text(
-                        "What do you want to listen to?",
+                        "Songs, artists, YT Music or Spotify link",
                         color = Color(0xFF535353),
-                        fontSize = 15.5.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -208,82 +210,89 @@ fun SearchScreen(
             }
         }
 
-        // Live YouTube / YouTube Music link auto-detect banner
+        // Live YouTube Music / Spotify link auto-detect banner
         AnimatedVisibility(
-            visible = parsedLink != null,
+            visible = hasDetectedLink,
             enter = expandVertically(tween(220)) + fadeIn(tween(180)),
             exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
         ) {
-            parsedLink?.let { link ->
-                val label = when (link) {
-                    is YouTubeMusicEngine.ParsedYouTubeLink.Video -> "YouTube Music song link detected"
-                    is YouTubeMusicEngine.ParsedYouTubeLink.Playlist -> "YouTube Music playlist detected"
-                    is YouTubeMusicEngine.ParsedYouTubeLink.Artist -> "YouTube Music artist link detected"
-                }
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = SpotifyTokens.Gutter, vertical = 10.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF0E1D13))
-                        .border(1.dp, SpotifyTokens.Green.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Link, null, tint = SpotifyTokens.Green, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                query.trim(),
-                                color = SpotifyTokens.TextSecondary,
-                                fontSize = 11.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+            val label = when {
+                parsedYt is YouTubeMusicEngine.ParsedYouTubeLink.Video -> "YouTube Music song link detected"
+                parsedYt is YouTubeMusicEngine.ParsedYouTubeLink.Playlist -> "YouTube Music playlist detected"
+                parsedYt is YouTubeMusicEngine.ParsedYouTubeLink.Artist -> "YouTube Music artist link detected"
+                parsedSpotify is com.ankush.spotify.data.ParsedSpotifyLink.Track -> "Spotify song detected (plays ad-free via YT Music)"
+                parsedSpotify is com.ankush.spotify.data.ParsedSpotifyLink.Playlist -> "Spotify playlist detected (imports ad-free)"
+                parsedSpotify is com.ankush.spotify.data.ParsedSpotifyLink.Album -> "Spotify album detected (imports ad-free)"
+                else -> "Link detected"
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = SpotifyTokens.Gutter, vertical = 10.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF0E1D13))
+                    .border(1.dp, SpotifyTokens.Green.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Link, null, tint = SpotifyTokens.Green, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(label, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            query.trim(),
+                            color = SpotifyTokens.TextSecondary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        Modifier
+                            .clip(SpotifyTokens.PillShape)
+                            .background(SpotifyTokens.Green)
+                            .pressScale(0.94f)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenYouTubeLink(query, false)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            when {
+                                parsedYt is YouTubeMusicEngine.ParsedYouTubeLink.Video -> "Play now"
+                                parsedSpotify is com.ankush.spotify.data.ParsedSpotifyLink.Track -> "Play ad-free"
+                                parsedSpotify != null -> "Import Playlist"
+                                else -> "Open"
+                            },
+                            color = Color.Black,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    if (parsedYt is YouTubeMusicEngine.ParsedYouTubeLink.Playlist) {
                         Box(
                             Modifier
                                 .clip(SpotifyTokens.PillShape)
-                                .background(SpotifyTokens.Green)
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), SpotifyTokens.PillShape)
                                 .pressScale(0.94f)
                                 .clickable {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenYouTubeLink(query, false)
+                                    onOpenYouTubeLink(query, true)
                                 }
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                         ) {
-                            Text(
-                                if (link is YouTubeMusicEngine.ParsedYouTubeLink.Video) "Play now" else "Open",
-                                color = Color.Black,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                        if (link is YouTubeMusicEngine.ParsedYouTubeLink.Playlist) {
-                            Box(
-                                Modifier
-                                    .clip(SpotifyTokens.PillShape)
-                                    .border(1.dp, Color.White.copy(alpha = 0.45f), SpotifyTokens.PillShape)
-                                    .pressScale(0.94f)
-                                    .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onOpenYouTubeLink(query, true)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                            ) {
-                                Text("Import Playlist", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                            Text("Import Playlist", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
         }
 
-        if (query.isNotBlank() && parsedLink == null) {
+        if (query.isNotBlank() && !hasDetectedLink) {
             Spacer(Modifier.height(12.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
@@ -416,7 +425,7 @@ fun SearchScreen(
             } else if (isLoading) {
                 item { ShimmerSongRows(8) }
             } else {
-                if (suggestions.isNotEmpty() && results.isEmpty() && parsedLink == null) {
+                if (suggestions.isNotEmpty() && results.isEmpty() && !hasDetectedLink) {
                     items(suggestions, key = { "sug_$it" }) { sug ->
                         Row(
                             Modifier

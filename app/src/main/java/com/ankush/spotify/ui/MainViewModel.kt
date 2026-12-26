@@ -51,6 +51,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val ytAuth = app.ytAuth
     val ytAccount = app.ytAccount
     val ytAccountState = ytAuth.state
+    private val spotifyImport = app.spotifyImport
     val downloads = app.downloads
     val equalizer = app.equalizer
     val settings = app.settings
@@ -431,7 +432,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         DetailTarget.LikedSongs -> db.getLikedSongs()
                         DetailTarget.Downloads -> db.getDownloads().map { it.first }
                         DetailTarget.LocalFiles -> app.localScanner.scanAudioFiles()
-                        DetailTarget.History -> db.getHistory(100)
+                        DetailTarget.History -> {
+                            val local = db.getHistory(100)
+                            if (ytAuth.isSignedIn) {
+                                val remote = runCatching { ytAccount.fetchHistory(maxPages = 2) }.getOrDefault(emptyList())
+                                (remote + local).distinctBy { it.id }
+                            } else local
+                        }
                         is DetailTarget.UserPlaylist -> db.getPlaylistSongs(target.playlistId, target.name)
                         is DetailTarget.RemoteCollection -> engine.loadCollectionSongs(target.item)
                     }
@@ -454,7 +461,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _homeLoading.value = true
             _homeError.value = null
-            runCatching { engine.loadHomeShelves(chip.takeIf { it != "All" }) }
+            runCatching {
+                val personalized = if (chip == "All" && ytAuth.isSignedIn) {
+                    runCatching { ytAccount.fetchHomeFeed() }.getOrDefault(emptyList())
+                } else emptyList()
+                if (personalized.isNotEmpty()) personalized
+                else engine.loadHomeShelves(chip.takeIf { it != "All" })
+            }
                 .onSuccess { shelves ->
                     homeCache[chip] = shelves
                     _homeShelves.value = shelves
@@ -488,7 +501,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun submitSearch(query: String = _searchQuery.value) {
         val q = query.trim()
         if (q.isEmpty()) return
-        if (com.ankush.spotify.data.YouTubeMusicEngine.isYouTubeUrl(q)) {
+        if (
+            com.ankush.spotify.data.YouTubeMusicEngine.isYouTubeUrl(q) ||
+            com.ankush.spotify.data.SpotifyImportClient.isSpotifyUrl(q)
+        ) {
             openYouTubeLink(q, importPlaylist = false)
             return
         }
@@ -504,9 +520,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openYouTubeLink(rawInput: String, importPlaylist: Boolean = false) {
+        if (com.ankush.spotify.data.SpotifyImportClient.isSpotifyUrl(rawInput)) {
+            importSpotifyLink(rawInput)
+            return
+        }
         val parsed = com.ankush.spotify.data.YouTubeMusicEngine.parseYouTubeLink(rawInput)
         if (parsed == null) {
-            showNotice("Invalid YouTube / YouTube Music link")
+            showNotice("Invalid YouTube Music or Spotify link")
             return
         }
         viewModelScope.launch {
@@ -557,6 +577,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     openDetail(DetailTarget.RemoteCollection(artistItem))
                 }
             }
+        }
+    }
+
+    fun importSpotifyLink(rawUrl: String) {
+        viewModelScope.launch {
+            showNotice("Reading Spotify link…")
+            val fetched = spotifyImport.fetchFromLink(rawUrl)
+            if (fetched == null || fetched.tracks.isEmpty()) {
+                showNotice("Could not read Spotify link — try opening it in Spotify Login & Import")
+                return@launch
+            }
+            _searchQuery.value = ""
+            if (fetched.isSingleTrack) {
+                val matched = spotifyImport.matchTracksOnYouTube(fetched.tracks, "Spotify Link")
+                val first = matched.firstOrNull()
+                if (first != null) {
+                    playSingleAndRadio(first, "Spotify Link")
+                    _showPlayer.value = true
+                    showNotice("Playing \"${first.title}\" ad-free via YouTube Music")
+                } else {
+                    showNotice("Could not find track on YouTube Music")
+                }
+            } else {
+                importSpotifyTracks(fetched.title, fetched.tracks, intoLiked = false)
+            }
+        }
+    }
+
+    fun importSpotifyTracks(
+        title: String,
+        seeds: List<com.ankush.spotify.data.SpotifyTrackSeed>,
+        intoLiked: Boolean,
+    ) {
+        viewModelScope.launch {
+            if (seeds.isEmpty()) {
+                showNotice("No visible Spotify tracks found — scroll list slightly and tap Import again")
+                return@launch
+            }
+            val capped = seeds.take(80)
+            showNotice("Matching ${capped.size} Spotify songs on YouTube Music…")
+            val label = if (intoLiked) "Spotify Likes" else title
+            var lastTick = 0
+            val matched = spotifyImport.matchTracksOnYouTube(capped, label) { done, total ->
+                if (done == total || done - lastTick >= 8) {
+                    lastTick = done
+                    showNotice("Importing \"$title\"… ($done/$total)")
+                }
+            }
+            if (matched.isEmpty()) {
+                showNotice("No matching songs found on YouTube Music")
+                return@launch
+            }
+            if (intoLiked) {
+                withContext(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    matched.forEachIndexed { idx, s ->
+                        db.upsertLikedSong(s, likedAtMs = now - idx * 10L)
+                    }
+                }
+                refreshLibraryState()
+                showNotice("Imported ${matched.size} Spotify Likes (ad-free)")
+                openDetail(DetailTarget.LikedSongs)
+            } else {
+                val plId = withContext(Dispatchers.IO) {
+                    val id = db.createPlaylist(title, "Imported from Spotify (${matched.size} songs)")
+                    matched.forEach { db.addSongToPlaylist(id, it) }
+                    id
+                }
+                refreshLibraryState()
+                showNotice("Imported \"$title\" (${matched.size} songs)")
+                openDetail(DetailTarget.UserPlaylist(plId, title))
+            }
+        }
+    }
+
+    fun startRadioFromSong(song: Song) {
+        if (song.isLocal) return
+        viewModelScope.launch {
+            showNotice("Starting radio for \"${song.title}\"…")
+            val radio = if (ytAuth.isSignedIn) {
+                runCatching { ytAccount.fetchWatchRadio(song.id, 18) }.getOrDefault(emptyList())
+                    .ifEmpty { engine.getRelatedSongs(song, 15) }
+            } else {
+                engine.getRelatedSongs(song, 15)
+            }
+            val queueList = (listOf(song) + radio).distinctBy { it.id }
+            playQueue(queueList, 0, "${song.title} Radio")
+            _showPlayer.value = true
         }
     }
 
@@ -616,9 +724,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onYouTubeSignedIn(rawCookie: String) {
-        ytAuth.saveSession(rawCookie)
+    fun onYouTubeSignedIn(session: com.ankush.spotify.ui.screens.YtSessionPayload) {
+        ytAuth.saveSession(
+            rawCookie = session.cookie,
+            visitorData = session.visitorData,
+            dataSyncId = session.dataSyncId,
+            clientVersion = session.clientVersion,
+            authUser = session.authUser,
+            pageId = session.pageId,
+        )
         showNotice("Connected! Syncing YouTube Music…")
+        homeCache.remove("All")
         syncYouTubeAccount(showSuccessToast = true)
     }
 
@@ -627,7 +743,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _ytSyncing.value = true
             runCatching {
-                val res = ytAccount.syncLibrary()
+                val res = ytAccount.syncFullLibrary()
                 withContext(Dispatchers.IO) {
                     val now = System.currentTimeMillis()
                     res.likedSongs.forEachIndexed { idx, song ->
@@ -636,13 +752,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     res.playlists.forEachIndexed { idx, col ->
                         db.upsertSavedCollection(col, savedAtMs = now - idx * 10L)
                     }
+                    res.albums.forEachIndexed { idx, col ->
+                        db.upsertSavedCollection(col, savedAtMs = now - (1000 + idx) * 10L)
+                    }
+                    res.artists.forEachIndexed { idx, col ->
+                        db.upsertSavedCollection(col, savedAtMs = now - (2000 + idx) * 10L)
+                    }
                 }
-                ytAuth.recordSync(res.likedSongs.size, res.playlists.size)
+                ytAuth.recordSync(
+                    likedCount = res.likedSongs.size,
+                    playlistCount = res.playlists.size,
+                    albumCount = res.albums.size,
+                    artistCount = res.artists.size,
+                    error = res.error,
+                )
                 refreshLibraryState()
+                if (_homeChip.value == "All") loadHome("All", force = true)
                 if (showSuccessToast) {
-                    showNotice("Synced ${res.likedSongs.size} likes & ${res.playlists.size} playlists")
+                    if (res.error != null) {
+                        showNotice(res.error)
+                    } else {
+                        showNotice("Synced ${res.likedSongs.size} likes, ${res.playlists.size} playlists, ${res.albums.size} albums")
+                    }
                 }
             }.onFailure {
+                ytAuth.setLastError("Sync failed — check internet or sign in again")
                 if (showSuccessToast) showNotice("Could not sync YouTube Music — try signing in again")
             }
             _ytSyncing.value = false
@@ -651,6 +785,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOutYouTube() {
         ytAuth.signOut()
+        homeCache.remove("All")
+        loadHome("All", force = true)
         showNotice("Disconnected YouTube Music account")
     }
 
@@ -658,21 +794,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val saved = db.toggleSaveCollection(item)
             _savedCollections.value = db.getSavedCollections()
-            showNotice(if (saved) "Saved to Your Library" else "Removed from Your Library")
+            val synced = if (item.type == BrowseType.ARTIST && ytAuth.isSignedIn) {
+                runCatching { ytAccount.setArtistSubscribed(item.id, saved) }.getOrDefault(false)
+            } else false
+            val suffix = if (synced) " • YouTube Music" else ""
+            showNotice((if (saved) "Saved to Your Library" else "Removed from Your Library") + suffix)
         }
     }
 
     fun createPlaylist(name: String, description: String = "") {
         if (name.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
-            db.createPlaylist(name, description)
+            val localId = db.createPlaylist(name, description)
+            var synced = false
+            if (ytAuth.isSignedIn) {
+                val remoteId = runCatching { ytAccount.createPlaylist(name, description) }.getOrNull()
+                if (!remoteId.isNullOrBlank()) {
+                    db.setRemotePlaylistId(localId, remoteId)
+                    synced = true
+                }
+            }
             _playlists.value = db.getPlaylists()
-            showNotice("Playlist \"$name\" created")
+            showNotice("Playlist \"$name\" created" + if (synced) " • YouTube Music" else "")
+        }
+    }
+
+    fun renamePlaylist(playlistId: Long, newName: String) {
+        if (newName.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            db.renamePlaylist(playlistId, newName)
+            val remoteId = db.getRemotePlaylistId(playlistId)
+            val synced = if (!remoteId.isNullOrBlank() && ytAuth.isSignedIn) {
+                runCatching { ytAccount.renamePlaylist(remoteId, newName) }.getOrDefault(false)
+            } else false
+            _playlists.value = db.getPlaylists()
+            _detailStack.value = _detailStack.value.map {
+                if (it is DetailTarget.UserPlaylist && it.playlistId == playlistId) {
+                    it.copy(name = newName.trim())
+                } else it
+            }
+            showNotice("Renamed to \"$newName\"" + if (synced) " • YouTube Music" else "")
         }
     }
 
     fun deletePlaylist(playlistId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
+            val remoteId = db.getRemotePlaylistId(playlistId)
+            if (!remoteId.isNullOrBlank() && ytAuth.isSignedIn) {
+                runCatching { ytAccount.deletePlaylist(remoteId) }
+            }
+            db.deleteRemotePlaylistMap(playlistId)
             db.deletePlaylist(playlistId)
             _playlists.value = db.getPlaylists()
             if ((_detailStack.value.lastOrNull() as? DetailTarget.UserPlaylist)?.playlistId == playlistId) popDetail()
@@ -683,12 +854,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addSongToPlaylist(playlistId: Long, song: Song) {
         viewModelScope.launch(Dispatchers.IO) {
             db.addSongToPlaylist(playlistId, song)
+            val remoteId = db.getRemotePlaylistId(playlistId)
+            val synced = if (!song.isLocal && !remoteId.isNullOrBlank() && ytAuth.isSignedIn) {
+                runCatching { ytAccount.addSongToPlaylist(remoteId, song.id) }.getOrDefault(false)
+            } else false
             _playlists.value = db.getPlaylists()
             val cur = _detailStack.value.lastOrNull()
             if (cur is DetailTarget.UserPlaylist && cur.playlistId == playlistId) {
                 _detailSongs.value = db.getPlaylistSongs(playlistId, cur.name)
             }
-            showNotice("Added to playlist")
+            showNotice("Added to playlist" + if (synced) " • YouTube Music" else "")
+        }
+    }
+
+    fun removeSongFromPlaylist(playlistId: Long, song: Song) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.removeSongFromPlaylist(playlistId, song.id)
+            val remoteId = db.getRemotePlaylistId(playlistId)
+            if (!song.isLocal && !remoteId.isNullOrBlank() && ytAuth.isSignedIn) {
+                runCatching { ytAccount.removeSongFromPlaylist(remoteId, song.id) }
+            }
+            _playlists.value = db.getPlaylists()
+            val cur = _detailStack.value.lastOrNull()
+            if (cur is DetailTarget.UserPlaylist && cur.playlistId == playlistId) {
+                _detailSongs.value = db.getPlaylistSongs(playlistId, cur.name)
+            }
+            showNotice("Removed from playlist")
         }
     }
 

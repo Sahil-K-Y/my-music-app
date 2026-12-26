@@ -64,6 +64,7 @@ fun SettingsScreen(
     bottomPadding: Dp,
     onBack: () -> Unit,
     onOpenYtLogin: () -> Unit,
+    onOpenSpotifyLogin: () -> Unit,
     onSyncYt: () -> Unit,
     onSignOutYt: () -> Unit,
     onOpenLinkDialog: () -> Unit,
@@ -124,9 +125,15 @@ fun SettingsScreen(
                     SheetRow(
                         Icons.Outlined.Cached,
                         if (ytSyncing) "Syncing YouTube Music…" else "Sync YouTube Music library",
-                        "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} playlists synced",
-                        SpotifyTokens.Green,
+                        ytAccountState.lastError
+                            ?: "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} playlists • ${ytAccountState.syncedAlbumCount} albums • ${ytAccountState.syncedArtistCount} artists",
+                        if (ytAccountState.lastError != null) SpotifyTokens.Error else SpotifyTokens.Green,
                     ) { if (!ytSyncing) onSyncYt() }
+                    SheetRow(
+                        Icons.Outlined.AutoAwesome,
+                        "Switch / re-login YouTube Music",
+                        "Refresh session cookies or pick another channel",
+                    ) { onOpenYtLogin() }
                     SheetRow(
                         Icons.Outlined.DeleteOutline,
                         "Disconnect YouTube Music",
@@ -137,12 +144,18 @@ fun SettingsScreen(
                     SheetRow(
                         Icons.Outlined.AutoAwesome,
                         "Sign in to YouTube Music",
-                        "Sync your Liked Songs, Playlists & live Likes",
+                        "Personalized feed, Likes, Playlists, Albums, Artists, History & live writes",
                         SpotifyTokens.Green,
                     ) { onOpenYtLogin() }
                 }
+                SheetRow(
+                    Icons.Outlined.Share,
+                    "Spotify Login & Import",
+                    "Import playlists & likes from Spotify (plays ad-free via YT Music)",
+                    SpotifyTokens.Green,
+                ) { onOpenSpotifyLogin() }
                 HorizontalDivider(color = SpotifyTokens.Divider, modifier = Modifier.padding(vertical = 4.dp))
-                SheetRow(Icons.Rounded.Link, "Open / import YouTube Music link", "Play song URL or import playlist into Library", SpotifyTokens.Green) { onOpenLinkDialog() }
+                SheetRow(Icons.Rounded.Link, "Open / import link (YT Music or Spotify)", "Paste song, album, or playlist URL", SpotifyTokens.Green) { onOpenLinkDialog() }
                 SheetRow(Icons.Outlined.GraphicEq, "Audio quality", "${quality.label} (tap to cycle)") { onCycleQuality() }
                 SheetRow(Icons.Outlined.Speed, "Playback speed", "${"%.2f".format(speed).trimEnd('0').trimEnd('.')}x") { onOpenSpeed() }
                 Row(

@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 
 class OkHttpNewPipeDownloader(
     private val client: OkHttpClient = defaultClient(),
+    private val cookieProvider: () -> String? = { null },
 ) : Downloader() {
 
     @Throws(IOException::class, ReCaptchaException::class)
@@ -33,6 +34,13 @@ class OkHttpNewPipeDownloader(
 
         if (request.headers()["Accept-Language"].isNullOrEmpty()) {
             builder.addHeader("Accept-Language", "en-IN,en;q=0.9,hi;q=0.8")
+        }
+
+        val isYouTubeHost = url.contains("youtube.com", ignoreCase = true)
+        if (isYouTubeHost && request.headers()["Cookie"].isNullOrEmpty()) {
+            cookieProvider()?.takeIf { it.isNotBlank() }?.let { cookie ->
+                builder.addHeader("Cookie", cookie)
+            }
         }
 
         client.newCall(builder.build()).execute().use { res ->

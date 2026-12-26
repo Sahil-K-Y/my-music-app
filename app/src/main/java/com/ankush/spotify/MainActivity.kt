@@ -104,7 +104,10 @@ class MainActivity : ComponentActivity() {
             } else null
             else -> null
         }
-        if (!raw.isNullOrBlank() && YouTubeMusicEngine.isYouTubeUrl(raw)) {
+        if (
+            !raw.isNullOrBlank() &&
+            (YouTubeMusicEngine.isYouTubeUrl(raw) || com.ankush.spotify.data.SpotifyImportClient.isSpotifyUrl(raw))
+        ) {
             incomingLink.value = raw
         }
     }
@@ -177,6 +180,7 @@ private fun SpotifyRootApp(
 
     var showDrawer by remember { mutableStateOf(false) }
     var showYtLogin by remember { mutableStateOf(false) }
+    var showSpotifyLogin by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
@@ -228,7 +232,7 @@ private fun SpotifyRootApp(
     }
 
     val activeDetail = detailStack.lastOrNull()
-    BackHandler(enabled = !showPlayer && !showDrawer && !showYtLogin && (activeDetail != null || selectedTab != RootTab.HOME)) {
+    BackHandler(enabled = !showPlayer && !showDrawer && !showYtLogin && !showSpotifyLogin && (activeDetail != null || selectedTab != RootTab.HOME)) {
         if (!vm.popDetail()) vm.selectTab(RootTab.HOME)
     }
 
@@ -296,6 +300,7 @@ private fun SpotifyRootApp(
                     bottomPadding = bottomPadding,
                     onAvatarClick = { showDrawer = true },
                     onOpenYtLogin = { showYtLogin = true },
+                    onOpenSpotifyLogin = { showSpotifyLogin = true },
                     onSyncYt = { vm.syncYouTubeAccount(showSuccessToast = true) },
                     onOpenLinkDialog = { showLinkDialog = true },
                     onSearchClick = { vm.selectTab(RootTab.SEARCH) },
@@ -316,6 +321,7 @@ private fun SpotifyRootApp(
                     bottomPadding = bottomPadding,
                     onBack = { vm.selectTab(RootTab.HOME) },
                     onOpenYtLogin = { showYtLogin = true },
+                    onOpenSpotifyLogin = { showSpotifyLogin = true },
                     onSyncYt = { vm.syncYouTubeAccount(showSuccessToast = true) },
                     onSignOutYt = vm::signOutYouTube,
                     onOpenLinkDialog = { showLinkDialog = true },
@@ -469,6 +475,7 @@ private fun SpotifyRootApp(
             ytSyncing = ytSyncing,
             onDismiss = { showDrawer = false },
             onOpenYtLogin = { showYtLogin = true },
+            onOpenSpotifyLogin = { showSpotifyLogin = true },
             onSyncYt = { vm.syncYouTubeAccount(showSuccessToast = true) },
             onSignOutYt = vm::signOutYouTube,
             onOpenLink = { showLinkDialog = true },
@@ -542,11 +549,30 @@ private fun SpotifyRootApp(
             exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it },
         ) {
             com.ankush.spotify.ui.screens.YouTubeMusicLoginScreen(
-                onSignedIn = { cookie ->
+                onSignedIn = { session ->
                     showYtLogin = false
-                    vm.onYouTubeSignedIn(cookie)
+                    vm.onYouTubeSignedIn(session)
                 },
                 onClose = { showYtLogin = false },
+            )
+        }
+
+        // In-App Spotify Login & Playlist/Likes Importer overlay
+        AnimatedVisibility(
+            visible = showSpotifyLogin,
+            enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it },
+            exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it },
+        ) {
+            com.ankush.spotify.ui.screens.SpotifyWebImportScreen(
+                onImportLink = { url ->
+                    showSpotifyLogin = false
+                    vm.importSpotifyLink(url)
+                },
+                onImportScrapedTracks = { title, tracks, intoLiked ->
+                    showSpotifyLogin = false
+                    vm.importSpotifyTracks(title, tracks, intoLiked)
+                },
+                onClose = { showSpotifyLogin = false },
             )
         }
     }
@@ -555,6 +581,7 @@ private fun SpotifyRootApp(
         CreateSheet(
             onDismiss = { showCreateSheet = false },
             onCreatePlaylist = { showCreatePlaylist = true },
+            onOpenSpotifyLogin = { showSpotifyLogin = true },
             onOpenLink = { showLinkDialog = true },
             onOpenLocalFiles = openLocalFiles,
             onOpenDownloads = { vm.openDetail(DetailTarget.Downloads) },
@@ -572,10 +599,12 @@ private fun SpotifyRootApp(
         YouTubeLinkDialog(
             onDismiss = { showLinkDialog = false },
             onOpenSongOrPlaylist = { raw, importPl -> vm.openYouTubeLink(raw, importPlaylist = importPl) },
+            onOpenSpotifyLogin = { showSpotifyLogin = true },
         )
     }
 
     menuSong?.let { s ->
+        val plTarget = activeDetail as? DetailTarget.UserPlaylist
         SongMenuSheet(
             song = s,
             isLiked = s.id in likedIds,
@@ -585,8 +614,12 @@ private fun SpotifyRootApp(
             onDismiss = { menuSong = null },
             onToggleLike = { vm.toggleLike(s) },
             onAddToPlaylist = { playlistTargetSong = s },
+            onRemoveFromPlaylist = if (plTarget != null) {
+                { vm.removeSongFromPlaylist(plTarget.playlistId, s) }
+            } else null,
             onPlayNext = { vm.addToQueueNext(s) },
             onAddToQueue = { vm.addToQueueEnd(s) },
+            onStartRadio = { vm.startRadioFromSong(s) },
             onOpenArtist = { vm.openArtistByName(s.artist) },
             onDownload = { vm.downloadSong(s) },
             onOpenEqualizer = { showEqualizer = true },

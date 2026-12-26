@@ -111,10 +111,25 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
             )
             """.trimIndent(),
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS yt_playlist_map (
+                local_id INTEGER PRIMARY KEY,
+                remote_id TEXT NOT NULL
+            )
+            """.trimIndent(),
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Initial version 1
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS yt_playlist_map (
+                local_id INTEGER PRIMARY KEY,
+                remote_id TEXT NOT NULL
+            )
+            """.trimIndent(),
+        )
     }
 
     // ---- Liked Songs ----
@@ -472,8 +487,28 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
         return list
     }
 
+    // ---- Remote YouTube Music Playlist Map ----
+    fun setRemotePlaylistId(localId: Long, remoteId: String) {
+        val cv = ContentValues().apply {
+            put("local_id", localId)
+            put("remote_id", remoteId.removePrefix("VL"))
+        }
+        writableDatabase.insertWithOnConflict("yt_playlist_map", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getRemotePlaylistId(localId: Long): String? {
+        return readableDatabase.rawQuery(
+            "SELECT remote_id FROM yt_playlist_map WHERE local_id = ?",
+            arrayOf(localId.toString()),
+        ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }
+
+    fun deleteRemotePlaylistMap(localId: Long) {
+        writableDatabase.delete("yt_playlist_map", "local_id = ?", arrayOf(localId.toString()))
+    }
+
     companion object {
         private const val DB_NAME = "spotify_local.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }
