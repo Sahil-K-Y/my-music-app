@@ -1,0 +1,788 @@
+package com.ankush.spotify.ui
+
+import android.app.Application
+import android.content.ComponentName
+import android.net.Uri
+import android.os.Bundle
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.ankush.spotify.SpotifyApp
+import com.ankush.spotify.model.AudioQuality
+import com.ankush.spotify.model.BrowseItem
+import com.ankush.spotify.model.DetailTarget
+import com.ankush.spotify.model.EqPreset
+import com.ankush.spotify.model.HomeShelf
+import com.ankush.spotify.model.LyricsResult
+import com.ankush.spotify.model.Playlist
+import com.ankush.spotify.model.RepeatModeState
+import com.ankush.spotify.model.RootTab
+import com.ankush.spotify.model.SearchFilter
+import com.ankush.spotify.model.SearchResult
+import com.ankush.spotify.model.SleepTimerOption
+import com.ankush.spotify.model.Song
+import com.ankush.spotify.playback.PlaybackService
+import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as SpotifyApp
+    private val db = app.database
+    private val engine = app.engine
+    private val lyricsRepo = app.lyrics
+    val downloads = app.downloads
+    val equalizer = app.equalizer
+    val settings = app.settings
+
+    private var controller: MediaController? = null
+    private var songMap = mutableMapOf<String, Song>()
+
+    // ---- Navigation ----
+    private val _selectedTab = MutableStateFlow(RootTab.HOME)
+    val selectedTab: StateFlow<RootTab> = _selectedTab.asStateFlow()
+
+    private val _detailStack = MutableStateFlow<List<DetailTarget>>(emptyList())
+    val detailStack: StateFlow<List<DetailTarget>> = _detailStack.asStateFlow()
+
+    private val _detailSongs = MutableStateFlow<List<Song>>(emptyList())
+    val detailSongs: StateFlow<List<Song>> = _detailSongs.asStateFlow()
+
+    private val _detailLoading = MutableStateFlow(false)
+    val detailLoading: StateFlow<Boolean> = _detailLoading.asStateFlow()
+
+    private val _showPlayer = MutableStateFlow(false)
+    val showPlayer: StateFlow<Boolean> = _showPlayer.asStateFlow()
+
+    // ---- Home ----
+    private val _homeChip = MutableStateFlow("All")
+    val homeChip: StateFlow<String> = _homeChip.asStateFlow()
+
+    private val _homeShelves = MutableStateFlow<List<HomeShelf>>(emptyList())
+    val homeShelves: StateFlow<List<HomeShelf>> = _homeShelves.asStateFlow()
+
+    private val _homeLoading = MutableStateFlow(false)
+    val homeLoading: StateFlow<Boolean> = _homeLoading.asStateFlow()
+
+    private val _homeError = MutableStateFlow<String?>(null)
+    val homeError: StateFlow<String?> = _homeError.asStateFlow()
+
+    // ---- Search ----
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchFilter = MutableStateFlow(SearchFilter.ALL)
+    val searchFilter: StateFlow<SearchFilter> = _searchFilter.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
+    val searchResults: StateFlow<List<SearchResult>> = _searchResults.asStateFlow()
+
+    private val _searchLoading = MutableStateFlow(false)
+    val searchLoading: StateFlow<Boolean> = _searchLoading.asStateFlow()
+
+    private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
+    val searchSuggestions: StateFlow<List<String>> = _searchSuggestions.asStateFlow()
+
+    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    // ---- Library ----
+    private val _likedSongs = MutableStateFlow<List<Song>>(emptyList())
+    val likedSongs: StateFlow<List<Song>> = _likedSongs.asStateFlow()
+
+    private val _likedIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedIds: StateFlow<Set<String>> = _likedIds.asStateFlow()
+
+    private val _playlists = MutableStateFlow<List<Playlist>>(emptyList())
+    val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
+
+    private val _downloadedSongs = MutableStateFlow<List<Song>>(emptyList())
+    val downloadedSongs: StateFlow<List<Song>> = _downloadedSongs.asStateFlow()
+
+    private val _localSongs = MutableStateFlow<List<Song>>(emptyList())
+    val localSongs: StateFlow<List<Song>> = _localSongs.asStateFlow()
+
+    private val _history = MutableStateFlow<List<Song>>(emptyList())
+    val history: StateFlow<List<Song>> = _history.asStateFlow()
+
+    private val _savedCollections = MutableStateFlow<List<BrowseItem>>(emptyList())
+    val savedCollections: StateFlow<List<BrowseItem>> = _savedCollections.asStateFlow()
+
+    // ---- Playback ----
+    private val _currentSong = MutableStateFlow<Song?>(null)
+    val currentSong: StateFlow<Song?> = _currentSong.asStateFlow()
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _isBuffering = MutableStateFlow(false)
+    val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
+
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    private val _durationMs = MutableStateFlow(0L)
+    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
+
+    private val _queue = MutableStateFlow<List<Song>>(emptyList())
+    val queue: StateFlow<List<Song>> = _queue.asStateFlow()
+
+    private val _queueIndex = MutableStateFlow(0)
+    val queueIndex: StateFlow<Int> = _queueIndex.asStateFlow()
+
+    private val _shuffleEnabled = MutableStateFlow(false)
+    val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
+
+    private val _repeatMode = MutableStateFlow(RepeatModeState.OFF)
+    val repeatMode: StateFlow<RepeatModeState> = _repeatMode.asStateFlow()
+
+    // ---- Lyrics ----
+    private val _lyrics = MutableStateFlow<LyricsResult?>(null)
+    val lyrics: StateFlow<LyricsResult?> = _lyrics.asStateFlow()
+
+    private val _lyricsLoading = MutableStateFlow(false)
+    val lyricsLoading: StateFlow<Boolean> = _lyricsLoading.asStateFlow()
+
+    // ---- Sleep Timer ----
+    private val _sleepEndMs = MutableStateFlow<Long?>(null)
+    val sleepEndMs: StateFlow<Long?> = _sleepEndMs.asStateFlow()
+
+    private val _sleepRemainingText = MutableStateFlow<String?>(null)
+    val sleepRemainingText: StateFlow<String?> = _sleepRemainingText.asStateFlow()
+
+    // ---- Notices ----
+    private val _notice = MutableStateFlow<String?>(null)
+    val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    private var suggestionJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var autoplayJob: Job? = null
+    private val homeCache = mutableMapOf<String, List<HomeShelf>>()
+
+    init {
+        refreshLibraryState()
+        loadHome("All", force = false)
+        connectMediaController()
+        startTicker()
+    }
+
+    private fun connectMediaController() {
+        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        future.addListener(
+            {
+                runCatching {
+                    val c = future.get()
+                    controller = c
+                    attachListener(c)
+                    syncFromController(c)
+                }
+            },
+            MoreExecutors.directExecutor(),
+        )
+    }
+
+    private fun attachListener(c: MediaController) {
+        c.addListener(
+            object : Player.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    _isPlaying.value = playing
+                }
+
+                override fun onPlaybackStateChanged(state: Int) {
+                    _isBuffering.value = state == Player.STATE_BUFFERING
+                    if (state == Player.STATE_READY) {
+                        val d = c.duration
+                        if (d > 0) _durationMs.value = d
+                    }
+                    syncQueue(c)
+                }
+
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    val song = mediaItem?.let { item -> songFromMediaItem(item) }
+                    _currentSong.value = song
+                    _positionMs.value = 0L
+                    _durationMs.value = (c.duration.takeIf { it > 0 } ?: song?.durationMs ?: 0L)
+                    syncQueue(c)
+                    if (song != null) {
+                        onTrackStarted(song)
+                        maybeExtendQueue(c, song)
+                    }
+                }
+
+                override fun onShuffleModeEnabledChanged(enabled: Boolean) {
+                    _shuffleEnabled.value = enabled
+                }
+
+                override fun onRepeatModeChanged(mode: Int) {
+                    _repeatMode.value = when (mode) {
+                        Player.REPEAT_MODE_ALL -> RepeatModeState.ALL
+                        Player.REPEAT_MODE_ONE -> RepeatModeState.ONE
+                        else -> RepeatModeState.OFF
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    showNotice("Could not play track — trying next")
+                    if (c.hasNextMediaItem()) {
+                        c.seekToNextMediaItem()
+                        c.prepare()
+                        c.play()
+                    }
+                }
+            },
+        )
+    }
+
+    private fun syncFromController(c: MediaController) {
+        _isPlaying.value = c.isPlaying
+        _isBuffering.value = c.playbackState == Player.STATE_BUFFERING
+        _shuffleEnabled.value = c.shuffleModeEnabled
+        _repeatMode.value = when (c.repeatMode) {
+            Player.REPEAT_MODE_ALL -> RepeatModeState.ALL
+            Player.REPEAT_MODE_ONE -> RepeatModeState.ONE
+            else -> RepeatModeState.OFF
+        }
+        val item = c.currentMediaItem
+        if (item != null) {
+            val s = songFromMediaItem(item)
+            _currentSong.value = s
+            _durationMs.value = c.duration.takeIf { it > 0 } ?: s.durationMs
+            _positionMs.value = c.currentPosition.coerceAtLeast(0L)
+            fetchLyrics(s)
+        }
+        syncQueue(c)
+    }
+
+    private fun syncQueue(c: MediaController) {
+        val list = ArrayList<Song>(c.mediaItemCount)
+        for (i in 0 until c.mediaItemCount) {
+            list += songFromMediaItem(c.getMediaItemAt(i))
+        }
+        _queue.value = list
+        _queueIndex.value = c.currentMediaItemIndex.coerceAtLeast(0)
+    }
+
+    private fun startTicker() {
+        viewModelScope.launch {
+            while (true) {
+                delay(400L)
+                val c = controller
+                if (c != null) {
+                    _positionMs.value = c.currentPosition.coerceAtLeast(0L)
+                    val d = c.duration
+                    if (d > 0) _durationMs.value = d
+                }
+                val end = _sleepEndMs.value
+                if (end != null) {
+                    val left = end - System.currentTimeMillis()
+                    if (left <= 0L) {
+                        _sleepEndMs.value = null
+                        _sleepRemainingText.value = null
+                        controller?.pause()
+                        showNotice("Sleep timer finished — paused playback")
+                    } else {
+                        val totalSec = left / 1000L
+                        val min = totalSec / 60L
+                        val sec = totalSec % 60L
+                        _sleepRemainingText.value = "%d:%02d".format(min, sec)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onTrackStarted(song: Song) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.recordPlay(song)
+            val h = db.getHistory()
+            _history.value = h
+        }
+        fetchLyrics(song)
+    }
+
+    private fun fetchLyrics(song: Song) {
+        lyricsJob?.cancel()
+        _lyrics.value = null
+        _lyricsLoading.value = true
+        lyricsJob = viewModelScope.launch {
+            val res = runCatching { lyricsRepo.fetchLyrics(song) }.getOrNull()
+            _lyrics.value = res
+            _lyricsLoading.value = false
+        }
+    }
+
+    private fun maybeExtendQueue(c: MediaController, song: Song) {
+        if (!settings.autoplay.value || song.isLocal) return
+        val remaining = c.mediaItemCount - 1 - c.currentMediaItemIndex
+        if (remaining >= 3) return
+        autoplayJob?.cancel()
+        autoplayJob = viewModelScope.launch {
+            val existingIds = _queue.value.map { it.id }.toSet()
+            val more = engine.getRelatedSongs(song, 10).filter { it.id !in existingIds }
+            if (more.isNotEmpty()) {
+                more.forEach { songMap[it.id] = it }
+                c.addMediaItems(more.map(::toMediaItem))
+                syncQueue(c)
+            }
+        }
+    }
+
+    // ---- Navigation Actions ----
+    fun selectTab(tab: RootTab) {
+        _detailStack.value = emptyList()
+        _selectedTab.value = tab
+    }
+
+    fun openDetail(target: DetailTarget) {
+        _detailStack.value = _detailStack.value + target
+        loadDetailSongs(target)
+    }
+
+    fun popDetail(): Boolean {
+        val stack = _detailStack.value
+        if (stack.isEmpty()) return false
+        val newStack = stack.dropLast(1)
+        _detailStack.value = newStack
+        newStack.lastOrNull()?.let(::loadDetailSongs)
+        return true
+    }
+
+    fun setPlayerVisible(visible: Boolean) {
+        _showPlayer.value = visible
+    }
+
+    private fun loadDetailSongs(target: DetailTarget) {
+        viewModelScope.launch {
+            _detailLoading.value = true
+            val list = withContext(Dispatchers.IO) {
+                when (target) {
+                    DetailTarget.LikedSongs -> db.getLikedSongs()
+                    DetailTarget.Downloads -> db.getDownloads().map { it.first }
+                    DetailTarget.LocalFiles -> app.localScanner.scanAudioFiles()
+                    DetailTarget.History -> db.getHistory(100)
+                    is DetailTarget.UserPlaylist -> db.getPlaylistSongs(target.playlistId, target.name)
+                    is DetailTarget.RemoteCollection -> engine.loadCollectionSongs(target.item)
+                }
+            }
+            if (target == DetailTarget.LocalFiles) {
+                _localSongs.value = list
+            }
+            _detailSongs.value = list
+            _detailLoading.value = false
+        }
+    }
+
+    // ---- Home Actions ----
+    fun loadHome(chip: String = _homeChip.value, force: Boolean = false) {
+        _homeChip.value = chip
+        if (!force && homeCache.containsKey(chip)) {
+            _homeShelves.value = homeCache[chip].orEmpty()
+            _homeError.value = null
+            return
+        }
+        viewModelScope.launch {
+            _homeLoading.value = true
+            _homeError.value = null
+            runCatching { engine.loadHomeShelves(chip.takeIf { it != "All" }) }
+                .onSuccess { shelves ->
+                    homeCache[chip] = shelves
+                    _homeShelves.value = shelves
+                    if (shelves.isEmpty()) {
+                        _homeError.value = "No songs loaded — check internet connection and retry"
+                    }
+                }
+                .onFailure {
+                    _homeError.value = "Could not load YouTube Music feed"
+                }
+            _homeLoading.value = false
+        }
+    }
+
+    // ---- Search Actions ----
+    fun onSearchQueryChange(newQuery: String) {
+        _searchQuery.value = newQuery
+        suggestionJob?.cancel()
+        if (newQuery.isBlank()) {
+            _searchSuggestions.value = emptyList()
+            _searchResults.value = emptyList()
+            return
+        }
+        suggestionJob = viewModelScope.launch {
+            delay(260L)
+            _searchSuggestions.value = engine.getSuggestions(newQuery)
+        }
+    }
+
+    fun setSearchFilter(filter: SearchFilter) {
+        _searchFilter.value = filter
+        if (_searchQuery.value.isNotBlank()) {
+            submitSearch(_searchQuery.value)
+        }
+    }
+
+    fun submitSearch(query: String = _searchQuery.value) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        _searchQuery.value = q
+        _searchSuggestions.value = emptyList()
+        viewModelScope.launch {
+            _searchLoading.value = true
+            withContext(Dispatchers.IO) { db.addRecentSearch(q) }
+            _recentSearches.value = withContext(Dispatchers.IO) { db.getRecentSearches() }
+            val res = runCatching { engine.search(q, _searchFilter.value) }.getOrDefault(emptyList())
+            _searchResults.value = res
+            _searchLoading.value = false
+        }
+    }
+
+    fun removeRecentSearch(query: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.removeRecentSearch(query)
+            _recentSearches.value = db.getRecentSearches()
+        }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.clearRecentSearches()
+            _recentSearches.value = emptyList()
+        }
+    }
+
+    // ---- Library Actions ----
+    fun refreshLibraryState() {
+        viewModelScope.launch(Dispatchers.IO) {
+            downloads.refreshDownloadedIds()
+            _likedSongs.value = db.getLikedSongs()
+            _likedIds.value = db.getLikedIds()
+            _playlists.value = db.getPlaylists()
+            _downloadedSongs.value = db.getDownloads().map { it.first }
+            _history.value = db.getHistory()
+            _recentSearches.value = db.getRecentSearches()
+            _savedCollections.value = db.getSavedCollections()
+        }
+    }
+
+    fun scanLocalFiles() {
+        viewModelScope.launch {
+            val songs = app.localScanner.scanAudioFiles()
+            _localSongs.value = songs
+            if (_detailStack.value.lastOrNull() == DetailTarget.LocalFiles) {
+                _detailSongs.value = songs
+            }
+            showNotice("Found ${songs.size} local audio files")
+        }
+    }
+
+    fun toggleLike(song: Song) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val liked = db.toggleLike(song)
+            _likedSongs.value = db.getLikedSongs()
+            _likedIds.value = db.getLikedIds()
+            if (_detailStack.value.lastOrNull() == DetailTarget.LikedSongs) {
+                _detailSongs.value = _likedSongs.value
+            }
+            showNotice(if (liked) "Added to Liked Songs" else "Removed from Liked Songs")
+        }
+    }
+
+    fun toggleSaveCollection(item: BrowseItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = db.toggleSaveCollection(item)
+            _savedCollections.value = db.getSavedCollections()
+            showNotice(if (saved) "Saved to Your Library" else "Removed from Your Library")
+        }
+    }
+
+    fun createPlaylist(name: String, description: String = "") {
+        if (name.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            db.createPlaylist(name, description)
+            _playlists.value = db.getPlaylists()
+            showNotice("Playlist \"$name\" created")
+        }
+    }
+
+    fun deletePlaylist(playlistId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.deletePlaylist(playlistId)
+            _playlists.value = db.getPlaylists()
+            if ((_detailStack.value.lastOrNull() as? DetailTarget.UserPlaylist)?.playlistId == playlistId) {
+                popDetail()
+            }
+            showNotice("Playlist deleted")
+        }
+    }
+
+    fun addSongToPlaylist(playlistId: Long, song: Song) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.addSongToPlaylist(playlistId, song)
+            _playlists.value = db.getPlaylists()
+            val cur = _detailStack.value.lastOrNull()
+            if (cur is DetailTarget.UserPlaylist && cur.playlistId == playlistId) {
+                _detailSongs.value = db.getPlaylistSongs(playlistId, cur.name)
+            }
+            showNotice("Added to playlist")
+        }
+    }
+
+    fun removeSongFromPlaylist(playlistId: Long, songId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.removeSongFromPlaylist(playlistId, songId)
+            _playlists.value = db.getPlaylists()
+            val cur = _detailStack.value.lastOrNull()
+            if (cur is DetailTarget.UserPlaylist && cur.playlistId == playlistId) {
+                _detailSongs.value = db.getPlaylistSongs(playlistId, cur.name)
+            }
+        }
+    }
+
+    fun downloadSong(song: Song) {
+        if (song.isLocal) return
+        if (downloads.getLocalFileFor(song.id) != null) {
+            downloads.deleteDownload(song.id)
+            refreshLibraryState()
+            showNotice("Removed download")
+        } else {
+            showNotice("Downloading \"${song.title}\"…")
+            downloads.startDownload(song) {
+                refreshLibraryState()
+                showNotice("Downloaded \"${song.title}\"")
+            }
+        }
+    }
+
+    fun clearAllDownloads() {
+        viewModelScope.launch(Dispatchers.IO) {
+            downloads.clearAllDownloads()
+            refreshLibraryState()
+            showNotice("Cleared all downloads")
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.clearHistory()
+            _history.value = emptyList()
+            if (_detailStack.value.lastOrNull() == DetailTarget.History) {
+                _detailSongs.value = emptyList()
+            }
+            showNotice("Listening history cleared")
+        }
+    }
+
+    fun offlineStorageMb(): String {
+        val bytes = downloads.totalOfflineSizeBytes()
+        return "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    }
+
+    // ---- Playback Controls ----
+    fun playQueue(songs: List<Song>, startIndex: Int = 0, sourceLabel: String? = null) {
+        if (songs.isEmpty()) return
+        val normalized = if (sourceLabel != null) songs.map { it.copy(sourceLabel = sourceLabel) } else songs
+        normalized.forEach { songMap[it.id] = it }
+        val safeIdx = startIndex.coerceIn(0, normalized.lastIndex)
+        val c = controller ?: run {
+            showNotice("Player starting, please tap again")
+            return
+        }
+        c.setMediaItems(normalized.map(::toMediaItem), safeIdx, 0L)
+        c.prepare()
+        c.play()
+        val chosen = normalized[safeIdx]
+        _currentSong.value = chosen
+        _durationMs.value = chosen.durationMs
+        _positionMs.value = 0L
+        onTrackStarted(chosen)
+        maybeExtendQueue(c, chosen)
+    }
+
+    fun playSingleAndRadio(song: Song, sourceLabel: String = song.sourceLabel) {
+        playQueue(listOf(song.copy(sourceLabel = sourceLabel)), 0)
+    }
+
+    fun addToQueueNext(song: Song) {
+        songMap[song.id] = song
+        val c = controller ?: return
+        val idx = (c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount)
+        c.addMediaItem(idx, toMediaItem(song))
+        syncQueue(c)
+        showNotice("Playing next: ${song.title}")
+    }
+
+    fun addToQueueEnd(song: Song) {
+        songMap[song.id] = song
+        val c = controller ?: return
+        c.addMediaItem(toMediaItem(song))
+        syncQueue(c)
+        showNotice("Added to queue")
+    }
+
+    fun togglePlayPause() {
+        val c = controller ?: return
+        if (c.isPlaying) c.pause() else c.play()
+    }
+
+    fun next() {
+        controller?.let {
+            if (it.hasNextMediaItem()) {
+                it.seekToNextMediaItem()
+                it.play()
+            }
+        }
+    }
+
+    fun previous() {
+        controller?.let {
+            if (it.currentPosition > 3000L || !it.hasPreviousMediaItem()) {
+                it.seekTo(0L)
+            } else {
+                it.seekToPreviousMediaItem()
+            }
+        }
+    }
+
+    fun seekToFraction(fraction: Float) {
+        val c = controller ?: return
+        val dur = c.duration
+        if (dur > 0L) {
+            c.seekTo((fraction.coerceIn(0f, 1f) * dur).toLong())
+        }
+    }
+
+    fun seekToMs(ms: Long) {
+        val c = controller ?: return
+        c.seekTo(ms.coerceAtLeast(0L))
+    }
+
+    fun toggleShuffle() {
+        val c = controller ?: return
+        c.shuffleModeEnabled = !c.shuffleModeEnabled
+    }
+
+    fun cycleRepeat() {
+        val c = controller ?: return
+        c.repeatMode = when (c.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val c = controller ?: return
+        if (index in 0 until c.mediaItemCount) {
+            c.seekTo(index, 0L)
+            c.play()
+        }
+    }
+
+    fun clearUpcomingQueue() {
+        val c = controller ?: return
+        val cur = c.currentMediaItemIndex
+        if (cur + 1 < c.mediaItemCount) {
+            c.removeMediaItems(cur + 1, c.mediaItemCount)
+        }
+        syncQueue(c)
+        showNotice("Cleared upcoming queue")
+    }
+
+    // ---- Sleep Timer ----
+    fun setSleepTimer(option: SleepTimerOption) {
+        if (option == SleepTimerOption.OFF) {
+            _sleepEndMs.value = null
+            _sleepRemainingText.value = null
+            showNotice("Sleep timer off")
+        } else {
+            _sleepEndMs.value = System.currentTimeMillis() + option.minutes * 60_000L
+            showNotice("Sleep timer set for ${option.label}")
+        }
+    }
+
+    // ---- Settings / EQ ----
+    fun setAudioQuality(q: AudioQuality) {
+        settings.setAudioQuality(q)
+        showNotice("Quality: ${q.label}")
+    }
+
+    fun setAutoplay(enabled: Boolean) {
+        settings.setAutoplay(enabled)
+    }
+
+    fun setEqEnabled(enabled: Boolean) = equalizer.setEnabled(enabled)
+    fun setEqPreset(preset: EqPreset) = equalizer.applyPreset(preset)
+    fun setEqBand(index: Int, levelMb: Int) = equalizer.setBandLevel(index, levelMb)
+    fun setBassBoost(strength: Int) = equalizer.setBassBoost(strength)
+
+    fun showNotice(message: String) {
+        _notice.value = message
+    }
+
+    fun clearNotice() {
+        _notice.value = null
+    }
+
+    private fun toMediaItem(song: Song): MediaItem {
+        val uri = when {
+            !song.localUri.isNullOrBlank() -> Uri.parse(song.localUri)
+            else -> Uri.parse("${PlaybackService.SCHEME_YTMUSIC}://${song.id}")
+        }
+        val extras = Bundle().apply {
+            putString("song_id", song.id)
+            putString("source_label", song.sourceLabel)
+            putLong("duration_ms", song.durationMs)
+            putBoolean("is_local", song.isLocal)
+            putString("local_uri", song.localUri)
+        }
+        val metadata = MediaMetadata.Builder()
+            .setTitle(song.title)
+            .setDisplayTitle(song.title)
+            .setArtist(song.artist)
+            .setSubtitle(song.artist)
+            .setAlbumTitle(song.album)
+            .setArtworkUri(song.artworkUrl?.let(Uri::parse))
+            .setExtras(extras)
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(song.id)
+            .setUri(uri)
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
+    private fun songFromMediaItem(item: MediaItem): Song {
+        songMap[item.mediaId]?.let { return it }
+        val meta = item.mediaMetadata
+        val extras = meta.extras
+        return Song(
+            id = item.mediaId,
+            title = meta.title?.toString().orEmpty().ifBlank { "Unknown Track" },
+            artist = meta.artist?.toString().orEmpty().ifBlank { "Unknown Artist" },
+            album = meta.albumTitle?.toString().orEmpty(),
+            artworkUrl = meta.artworkUri?.toString(),
+            durationMs = extras?.getLong("duration_ms") ?: 0L,
+            localUri = extras?.getString("local_uri"),
+            sourceLabel = extras?.getString("source_label") ?: "YouTube Music",
+            isLocal = extras?.getBoolean("is_local") ?: false,
+        )
+    }
+
+    override fun onCleared() {
+        controller?.release()
+        controller = null
+        super.onCleared()
+    }
+}
