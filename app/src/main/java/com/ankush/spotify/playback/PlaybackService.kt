@@ -10,8 +10,12 @@ import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -24,14 +28,16 @@ import com.ankush.spotify.SpotifyApp
 import com.ankush.spotify.data.OkHttpNewPipeDownloader
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
+    private var simpleCache: SimpleCache? = null
 
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
@@ -47,7 +53,27 @@ class PlaybackService : MediaSessionService() {
             .setUserAgent(OkHttpNewPipeDownloader.USER_AGENT)
         val baseFactory = DefaultDataSource.Factory(this, okHttpFactory)
 
-        val resolvingFactory = ResolvingDataSource.Factory(baseFactory) { dataSpec ->
+        // 150 MB LRU stream cache for instant replays & smooth mobile playback
+        val cacheDir = File(cacheDir, "audio_stream_cache")
+        val cache = runCatching {
+            SimpleCache(
+                cacheDir,
+                LeastRecentlyUsedCacheEvictor(150L * 1024L * 1024L),
+                StandaloneDatabaseProvider(this),
+            )
+        }.getOrNull()
+        simpleCache = cache
+
+        val cachedUpstream = if (cache != null) {
+            CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(baseFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        } else {
+            baseFactory
+        }
+
+        val resolvingFactory = ResolvingDataSource.Factory(cachedUpstream) { dataSpec ->
             val uri = dataSpec.uri
             if (uri.scheme == SCHEME_YTMUSIC) {
                 val videoId = uri.host ?: uri.schemeSpecificPart.trimStart('/')
@@ -55,13 +81,16 @@ class PlaybackService : MediaSessionService() {
                 if (offline != null) {
                     dataSpec.buildUpon()
                         .setUri(Uri.fromFile(offline))
+                        .setKey("offline:$videoId")
                         .build()
                 } else {
                     val resolved = runBlocking {
                         app.engine.resolveAudioStream(videoId, app.settings.audioQuality.value)
                     }
+                    // Stable cache key per videoId + quality so re-signed URLs hit cache!
                     dataSpec.buildUpon()
                         .setUri(Uri.parse(resolved.url))
+                        .setKey("yt:$videoId:${app.settings.audioQuality.value.name}")
                         .setHttpRequestHeaders(mapOf("User-Agent" to OkHttpNewPipeDownloader.USER_AGENT))
                         .build()
                 }
@@ -82,6 +111,7 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        player.setPlaybackSpeed(app.settings.playbackSpeed.value)
         app.equalizer.attachAudioSession(player.audioSessionId)
         player.addListener(
             object : Player.Listener {
@@ -148,6 +178,8 @@ class PlaybackService : MediaSessionService() {
             release()
             mediaSession = null
         }
+        runCatching { simpleCache?.release() }
+        simpleCache = null
         super.onDestroy()
     }
 

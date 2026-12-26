@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
@@ -59,6 +60,7 @@ import com.ankush.spotify.model.DetailTarget
 import com.ankush.spotify.model.Playlist
 import com.ankush.spotify.ui.components.AppAvatar
 import com.ankush.spotify.ui.components.SpotifyArtwork
+import com.ankush.spotify.ui.components.pressScale
 import com.ankush.spotify.ui.theme.SpotifyTokens
 
 private data class LibraryTile(
@@ -109,7 +111,7 @@ fun LibraryScreen(
             title = "Downloads",
             subtitle = "Offline • $downloadsCount songs",
             target = DetailTarget.Downloads,
-            category = "Downloads",
+            category = "Downloaded",
             gradient = SpotifyTokens.DownloadsGradient,
             icon = Icons.Rounded.DownloadDone,
         )
@@ -118,7 +120,7 @@ fun LibraryScreen(
             title = "Local Files",
             subtitle = "Phone audio • $localCount songs",
             target = DetailTarget.LocalFiles,
-            category = "Downloads",
+            category = "Downloaded",
             gradient = SpotifyTokens.LocalGradient,
             icon = Icons.Rounded.Folder,
         )
@@ -149,7 +151,11 @@ fun LibraryScreen(
                 title = col.title,
                 subtitle = col.subtitle,
                 target = DetailTarget.RemoteCollection(col),
-                category = if (col.type == BrowseType.ARTIST) "Artists" else "Playlists",
+                category = when (col.type) {
+                    BrowseType.ARTIST -> "Artists"
+                    BrowseType.ALBUM -> "Albums"
+                    BrowseType.PLAYLIST -> "Playlists"
+                },
                 artworkUrl = col.artworkUrl,
                 isArtist = col.type == BrowseType.ARTIST,
             )
@@ -171,9 +177,9 @@ fun LibraryScreen(
             Modifier.fillMaxWidth().padding(start = SpotifyTokens.Gutter, end = 6.dp, top = 10.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppAvatar(size = 32.dp, onClick = onAvatarClick)
+            AppAvatar(size = 33.dp, onClick = onAvatarClick)
             Spacer(Modifier.width(12.dp))
-            Text("Your Library", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.W700, modifier = Modifier.weight(1f))
+            Text("Your Library", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
             IconButton(onClick = onSearchClick) { Icon(Icons.Outlined.Search, "Search", tint = Color.White) }
             IconButton(onClick = onCreatePlaylist) { Icon(Icons.Outlined.Add, "Create", tint = Color.White, modifier = Modifier.size(28.dp)) }
         }
@@ -182,16 +188,17 @@ fun LibraryScreen(
             contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(listOf("All", "Playlists", "Artists", "Downloads")) { chip ->
+            items(listOf("All", "Playlists", "Artists", "Albums", "Downloaded")) { chip ->
                 val selected = activeFilter == chip
                 Box(
                     Modifier
                         .clip(SpotifyTokens.PillShape)
                         .background(if (selected) SpotifyTokens.Green else SpotifyTokens.Card)
+                        .pressScale(0.94f)
                         .clickable { activeFilter = chip }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
-                    Text(chip, color = if (selected) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.W600)
+                    Text(chip, color = if (selected) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -206,7 +213,7 @@ fun LibraryScreen(
             ) {
                 Icon(Icons.Outlined.SwapVert, "Sort", tint = Color.White, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (sortAlpha) "Alphabetical" else "Recents", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.W600)
+                Text(if (sortAlpha) "Alphabetical" else "Recents", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { gridMode = !gridMode }) {
@@ -230,10 +237,10 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         pair.forEach { entry ->
-                            Column(Modifier.weight(1f).clickable { onOpenTarget(entry.target) }) {
+                            Column(Modifier.weight(1f).pressScale(0.95f).clickable { onOpenTarget(entry.target) }) {
                                 LibraryTileArt(entry, Modifier.fillMaxWidth().aspectRatio(1f))
                                 Spacer(Modifier.height(6.dp))
-                                Text(entry.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.W600, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(entry.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(entry.subtitle, color = SpotifyTokens.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -245,14 +252,15 @@ fun LibraryScreen(
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .pressScale(0.985f)
                             .clickable { onOpenTarget(entry.target) }
                             .padding(horizontal = SpotifyTokens.Gutter, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LibraryTileArt(entry, Modifier.size(62.dp))
+                        LibraryTileArt(entry, Modifier.size(64.dp))
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(entry.title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.W600, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(entry.title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (entry.pinned) {
                                     Icon(Icons.Rounded.PushPin, "Pinned", tint = SpotifyTokens.Green, modifier = Modifier.size(14.dp).padding(end = 3.dp))
@@ -260,6 +268,34 @@ fun LibraryScreen(
                                 Text(entry.subtitle, color = SpotifyTokens.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                    }
+                }
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onSearchClick)
+                            .padding(horizontal = SpotifyTokens.Gutter, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(64.dp).clip(CircleShape).background(SpotifyTokens.Card), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Add, null, tint = SpotifyTokens.TextSecondary, modifier = Modifier.size(28.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text("Add artists", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onCreatePlaylist)
+                            .padding(horizontal = SpotifyTokens.Gutter, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(64.dp).clip(RoundedCornerShape(4.dp)).background(SpotifyTokens.Card), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Add, null, tint = SpotifyTokens.TextSecondary, modifier = Modifier.size(28.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text("Create playlist", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

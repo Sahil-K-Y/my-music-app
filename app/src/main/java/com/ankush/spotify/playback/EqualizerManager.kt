@@ -2,6 +2,7 @@ package com.ankush.spotify.playback
 
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import com.ankush.spotify.data.SettingsStore
 import com.ankush.spotify.model.EqBand
 import com.ankush.spotify.model.EqPreset
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class EqualizerManager(private val settings: SettingsStore) {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentSessionId: Int = 0
 
     private val _bands = MutableStateFlow<List<EqBand>>(emptyList())
@@ -20,6 +22,7 @@ class EqualizerManager(private val settings: SettingsStore) {
     val enabled: StateFlow<Boolean> = settings.eqEnabled
     val preset: StateFlow<EqPreset> = settings.eqPreset
     val bassBoostStrength: StateFlow<Int> = settings.bassBoost
+    val loudnessGain: StateFlow<Int> = settings.loudnessBoost
 
     fun attachAudioSession(sessionId: Int) {
         if (sessionId <= 0 || sessionId == currentSessionId) return
@@ -58,14 +61,19 @@ class EqualizerManager(private val settings: SettingsStore) {
             bb.enabled = settings.eqEnabled.value && settings.bassBoost.value > 0
             bb.setStrength(settings.bassBoost.value.toShort())
         }
+        runCatching {
+            val le = LoudnessEnhancer(sessionId)
+            loudnessEnhancer = le
+            le.setTargetGain(settings.loudnessBoost.value)
+            le.enabled = settings.eqEnabled.value && settings.loudnessBoost.value > 0
+        }
     }
 
     fun setEnabled(enable: Boolean) {
         settings.setEqEnabled(enable)
         runCatching { equalizer?.enabled = enable }
-        runCatching {
-            bassBoost?.enabled = enable && settings.bassBoost.value > 0
-        }
+        runCatching { bassBoost?.enabled = enable && settings.bassBoost.value > 0 }
+        runCatching { loudnessEnhancer?.enabled = enable && settings.loudnessBoost.value > 0 }
     }
 
     fun applyPreset(preset: EqPreset) {
@@ -109,6 +117,15 @@ class EqualizerManager(private val settings: SettingsStore) {
         }
     }
 
+    fun setLoudnessGain(gainMb: Int) {
+        val clamped = gainMb.coerceIn(0, 1000)
+        settings.setLoudnessBoost(clamped)
+        runCatching {
+            loudnessEnhancer?.setTargetGain(clamped)
+            loudnessEnhancer?.enabled = settings.eqEnabled.value && clamped > 0
+        }
+    }
+
     private fun presetLevel(preset: EqPreset, index: Int, count: Int, maxMb: Int): Int {
         if (count <= 0) return 0
         val ratios = preset.ratios
@@ -120,8 +137,10 @@ class EqualizerManager(private val settings: SettingsStore) {
     fun release() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
+        runCatching { loudnessEnhancer?.release() }
         equalizer = null
         bassBoost = null
+        loudnessEnhancer = null
         currentSessionId = 0
     }
 }

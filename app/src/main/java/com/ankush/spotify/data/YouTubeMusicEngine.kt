@@ -2,12 +2,14 @@ package com.ankush.spotify.data
 
 import android.net.Uri
 import android.util.LruCache
+import com.ankush.spotify.model.ArtistPageData
 import com.ankush.spotify.model.AudioQuality
 import com.ankush.spotify.model.BrowseItem
 import com.ankush.spotify.model.BrowseType
 import com.ankush.spotify.model.HomeShelf
 import com.ankush.spotify.model.SearchFilter
 import com.ankush.spotify.model.SearchResult
+import com.ankush.spotify.model.ShelfStyle
 import com.ankush.spotify.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -24,6 +26,7 @@ import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQu
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import kotlin.math.abs
 
 data class ResolvedStream(
     val url: String,
@@ -36,53 +39,93 @@ data class ResolvedStream(
 class YouTubeMusicEngine {
 
     private val streamCache = LruCache<String, ResolvedStream>(64)
+    private val artistCache = LruCache<String, BrowseItem>(40)
 
     suspend fun loadHomeShelves(chip: String?): List<HomeShelf> = withContext(Dispatchers.IO) {
-        val queries: List<Pair<String, String>> = when (chip) {
-            "Punjabi" -> listOf(
-                "Trending Punjabi Hits" to "latest punjabi hit songs 2026",
-                "Diljit & Karan Aujla" to "diljit dosanjh karan aujla songs",
-                "Punjabi Chill" to "punjabi romantic chill songs",
-                "Bhangra Party" to "punjabi party dance songs",
-            )
-            "Bollywood" -> listOf(
-                "Bollywood Hits" to "latest bollywood songs 2026",
-                "Romantic Melodies" to "hindi romantic songs arijit singh",
-                "90s & 2000s Gold" to "old bollywood evergreen songs",
-                "Bollywood Party" to "bollywood dance party songs",
-            )
-            "Chill" -> listOf(
-                "Late Night Lo-Fi" to "hindi lofi chill beats songs",
-                "Acoustic Unplugged" to "unplugged acoustic songs india",
-                "Focus & Study" to "instrumental chill study music",
-            )
-            "Workout" -> listOf(
-                "Gym Beast Mode" to "workout gym motivation songs punjabi hindi",
-                "High Energy Hip-Hop" to "desi hip hop energetic songs",
-                "Global Pump" to "english workout electronic hits",
-            )
-            "Global" -> listOf(
-                "Global Top Hits" to "top english pop hits 2026",
-                "Hip-Hop & Rap" to "trending hip hop rap songs 2026",
-                "Chill Pop" to "chill english pop acoustic songs",
-            )
-            else -> listOf(
-                "Made For You" to "trending songs india 2026",
-                "Punjabi Hits" to "latest punjabi songs 2026",
-                "Bollywood Trending" to "top bollywood romantic songs",
-                "Global Pop" to "top english pop songs 2026",
-                "Desi Hip-Hop" to "desi hip hop trending songs",
-            )
-        }
-
         coroutineScope {
-            queries.map { (title, query) ->
-                async {
-                    val songs = runCatching { searchSongsOnly(query, 12) }.getOrDefault(emptyList())
-                    HomeShelf(title = title, songs = songs)
-                }
-            }.awaitAll().filter { it.songs.isNotEmpty() }
+            when (chip) {
+                "Punjabi" -> listOf(
+                    async { songShelf("Trending Punjabi Hits", "latest punjabi hit songs 2026") },
+                    async { artistShelf("Popular Punjabi Artists", "punjabi singers") },
+                    async { collectionShelf("Punjabi Mixes & Playlists", "punjabi hits playlist") },
+                    async { songShelf("Diljit & Karan Aujla", "diljit dosanjh karan aujla songs") },
+                    async { songShelf("Punjabi Chill & Romantic", "punjabi romantic chill songs") },
+                )
+                "Bollywood" -> listOf(
+                    async { songShelf("Bollywood Top Hits", "latest bollywood songs 2026") },
+                    async { artistShelf("Top Bollywood Artists", "bollywood singers") },
+                    async { collectionShelf("Bollywood Playlists", "bollywood romantic playlist") },
+                    async { songShelf("Romantic Melodies", "hindi romantic songs arijit singh") },
+                    async { songShelf("90s & 2000s Gold", "old bollywood evergreen songs") },
+                )
+                "Chill" -> listOf(
+                    async { songShelf("Late Night Lo-Fi", "hindi lofi chill beats songs") },
+                    async { collectionShelf("Chill Mixes", "lofi chill playlist india") },
+                    async { songShelf("Acoustic Unplugged", "unplugged acoustic songs india") },
+                    async { songShelf("Focus & Study", "instrumental chill study music") },
+                )
+                "Workout" -> listOf(
+                    async { songShelf("Gym Beast Mode", "workout gym motivation songs punjabi hindi") },
+                    async { collectionShelf("Workout Playlists", "gym workout music playlist") },
+                    async { songShelf("Desi Hip-Hop Pump", "desi hip hop energetic songs") },
+                    async { songShelf("Global Energy", "english workout electronic hits") },
+                )
+                "Global" -> listOf(
+                    async { songShelf("Global Top Hits", "top english pop hits 2026") },
+                    async { artistShelf("Global Artists", "popular pop singers") },
+                    async { collectionShelf("Today's Mixes", "top pop hits playlist") },
+                    async { songShelf("Hip-Hop & Rap", "trending hip hop rap songs 2026") },
+                )
+                else -> listOf(
+                    async { songShelf("Jump back in", "trending songs india 2026") },
+                    async { collectionShelf("Your top mixes", "indian hits mix playlist") },
+                    async { artistShelf("Popular artists", "top indian music artists") },
+                    async { songShelf("Punjabi hits", "latest punjabi songs 2026") },
+                    async { songShelf("Bollywood trending", "top bollywood romantic songs") },
+                    async { songShelf("Desi Hip-Hop", "desi hip hop trending songs") },
+                    async { songShelf("Global pop hits", "top english pop songs 2026") },
+                )
+            }.awaitAll().filter { it.songs.isNotEmpty() || it.collections.isNotEmpty() }
         }
+    }
+
+    private fun songShelf(title: String, query: String): HomeShelf {
+        val songs = runCatching { searchSongsSync(query, 12) }.getOrDefault(emptyList())
+        return HomeShelf(title = title, style = ShelfStyle.SONGS, songs = songs)
+    }
+
+    private fun collectionShelf(title: String, query: String): HomeShelf {
+        val items = runCatching {
+            val ext = ServiceList.YouTube.getSearchExtractor(
+                query,
+                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS),
+                "",
+            )
+            ext.fetchPage()
+            mapSearchItems(ext.initialPage.items, SearchFilter.PLAYLISTS)
+                .filterIsInstance<SearchResult.Collection>()
+                .map { it.item }
+                .distinctBy { it.id }
+                .take(10)
+        }.getOrDefault(emptyList())
+        return HomeShelf(title = title, style = ShelfStyle.COLLECTIONS, collections = items)
+    }
+
+    private fun artistShelf(title: String, query: String): HomeShelf {
+        val items = runCatching {
+            val ext = ServiceList.YouTube.getSearchExtractor(
+                query,
+                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS),
+                "",
+            )
+            ext.fetchPage()
+            mapSearchItems(ext.initialPage.items, SearchFilter.ARTISTS)
+                .filterIsInstance<SearchResult.Collection>()
+                .map { it.item }
+                .distinctBy { it.id }
+                .take(10)
+        }.getOrDefault(emptyList())
+        return HomeShelf(title = title, style = ShelfStyle.ARTISTS, collections = items)
     }
 
     suspend fun search(query: String, filter: SearchFilter): List<SearchResult> = withContext(Dispatchers.IO) {
@@ -90,6 +133,7 @@ class YouTubeMusicEngine {
         if (q.isEmpty()) return@withContext emptyList()
         val contentFilters = when (filter) {
             SearchFilter.SONGS -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
+            SearchFilter.ALBUMS -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS)
             SearchFilter.PLAYLISTS -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS)
             SearchFilter.ARTISTS -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS)
             SearchFilter.ALL -> listOf(YoutubeSearchQueryHandlerFactory.ALL)
@@ -100,18 +144,25 @@ class YouTubeMusicEngine {
             extractor.fetchPage()
             extractor.initialPage.items
         }.getOrElse {
-            // Fallback to general YouTube search if music filter fails
             runCatching {
-                val extractor = ServiceList.YouTube.getSearchExtractor(q, listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), "")
+                val extractor = ServiceList.YouTube.getSearchExtractor(
+                    q,
+                    listOf(YoutubeSearchQueryHandlerFactory.VIDEOS),
+                    "",
+                )
                 extractor.fetchPage()
                 extractor.initialPage.items
             }.getOrDefault(emptyList())
         }
 
-        mapSearchItems(items, filter)
+        val mapped = mapSearchItems(items, filter)
+        if (mapped.isNotEmpty() || filter != SearchFilter.ALL) return@withContext mapped
+
+        // Fallback to songs if ALL returns empty
+        searchSongsSync(q, 20).map { SearchResult.Track(it) }
     }
 
-    suspend fun searchSongsOnly(query: String, limit: Int = 15): List<Song> = withContext(Dispatchers.IO) {
+    private fun searchSongsSync(query: String, limit: Int = 15): List<Song> {
         val primary = runCatching {
             val extractor = ServiceList.YouTube.getSearchExtractor(
                 query,
@@ -127,7 +178,7 @@ class YouTubeMusicEngine {
             .map { it.song }
             .distinctBy { it.id }
 
-        if (mapped.size >= 4) return@withContext mapped.take(limit)
+        if (mapped.size >= 4) return mapped.take(limit)
 
         val fallback = runCatching {
             val extractor = ServiceList.YouTube.getSearchExtractor(
@@ -139,7 +190,7 @@ class YouTubeMusicEngine {
             extractor.initialPage.items
         }.getOrDefault(emptyList())
 
-        (mapped + mapSearchItems(fallback, SearchFilter.SONGS)
+        return (mapped + mapSearchItems(fallback, SearchFilter.SONGS)
             .filterIsInstance<SearchResult.Track>()
             .map { it.song })
             .distinctBy { it.id }
@@ -153,34 +204,92 @@ class YouTubeMusicEngine {
         }.getOrDefault(emptyList())
     }
 
-    suspend fun loadCollectionSongs(item: BrowseItem): List<Song> = withContext(Dispatchers.IO) {
-        val targetUrl = item.url.ifBlank {
-            when (item.type) {
-                BrowseType.ARTIST -> "https://www.youtube.com/channel/${item.id}"
-                BrowseType.PLAYLIST, BrowseType.ALBUM -> "https://www.youtube.com/playlist?list=${item.id}"
+    suspend fun findArtistByName(name: String): BrowseItem? = withContext(Dispatchers.IO) {
+        val clean = name.split(",", "&", "feat.", "ft.", " x ").firstOrNull()?.trim().orEmpty()
+        if (clean.isBlank()) return@withContext null
+        artistCache.get(clean.lowercase())?.let { return@withContext it }
+        val found = runCatching {
+            val ext = ServiceList.YouTube.getSearchExtractor(
+                clean,
+                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS),
+                "",
+            )
+            ext.fetchPage()
+            mapSearchItems(ext.initialPage.items, SearchFilter.ARTISTS)
+                .filterIsInstance<SearchResult.Collection>()
+                .firstOrNull()?.item
+        }.getOrNull()
+        if (found != null) artistCache.put(clean.lowercase(), found)
+        found
+    }
+
+    suspend fun loadArtistPage(item: BrowseItem): ArtistPageData = withContext(Dispatchers.IO) {
+        val url = item.url.ifBlank { "https://www.youtube.com/channel/${item.id}" }
+        runCatching {
+            val info = ChannelInfo.getInfo(ServiceList.YouTube, url)
+            val banner = info.banners.maxByOrNull { it.width }?.url
+            val avatar = info.avatars.maxByOrNull { it.height }?.url ?: item.artworkUrl
+            val subs = info.subscriberCount
+            val audience = when {
+                subs >= 1_000_000 -> "%.1fM monthly listeners".format(subs / 1_000_000.0)
+                subs >= 1_000 -> "%,d subscribers".format(subs)
+                else -> "Artist"
             }
-        }
-        when (item.type) {
-            BrowseType.ARTIST -> runCatching {
-                val info = ChannelInfo.getInfo(ServiceList.YouTube, targetUrl)
+            val topTracks = runCatching {
                 val tab = info.tabs.firstOrNull()
                 if (tab != null) {
                     val tabExt = ServiceList.YouTube.getChannelTabExtractor(tab)
                     tabExt.fetchPage()
                     tabExt.initialPage.items.filterIsInstance<StreamInfoItem>()
-                        .mapNotNull { it.toSong(item.title) }
-                } else {
-                    searchSongsOnly("${item.title} top songs", 20)
-                }
-            }.getOrElse {
-                searchSongsOnly("${item.title} top songs", 20)
-            }
-            BrowseType.PLAYLIST, BrowseType.ALBUM -> runCatching {
-                val info = PlaylistInfo.getInfo(ServiceList.YouTube, targetUrl)
-                info.relatedItems.filterIsInstance<StreamInfoItem>()
-                    .mapNotNull { it.toSong(info.name ?: item.title) }
+                        .mapNotNull { it.toSong(info.name ?: item.title) }
+                        .take(15)
+                } else emptyList()
             }.getOrDefault(emptyList())
+                .ifEmpty { searchSongsSync("${item.title} popular songs", 15) }
+
+            val relatedAlbums = runCatching {
+                val ext = ServiceList.YouTube.getSearchExtractor(
+                    item.title,
+                    listOf(YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS),
+                    "",
+                )
+                ext.fetchPage()
+                mapSearchItems(ext.initialPage.items, SearchFilter.ALBUMS)
+                    .filterIsInstance<SearchResult.Collection>()
+                    .map { it.item }
+                    .take(10)
+            }.getOrDefault(emptyList())
+
+            ArtistPageData(
+                item = item.copy(artworkUrl = avatar),
+                bannerUrl = banner ?: avatar,
+                avatarUrl = avatar,
+                audienceText = audience,
+                bioText = info.description.orEmpty().trim().take(280),
+                topSongs = topTracks,
+                relatedItems = relatedAlbums,
+            )
+        }.getOrElse {
+            ArtistPageData(
+                item = item,
+                bannerUrl = item.artworkUrl,
+                avatarUrl = item.artworkUrl,
+                audienceText = "Artist",
+                topSongs = runCatching { searchSongsSync("${item.title} songs", 15) }.getOrDefault(emptyList()),
+            )
         }
+    }
+
+    suspend fun loadCollectionSongs(item: BrowseItem): List<Song> = withContext(Dispatchers.IO) {
+        if (item.type == BrowseType.ARTIST) {
+            return@withContext loadArtistPage(item).topSongs
+        }
+        val targetUrl = item.url.ifBlank { "https://www.youtube.com/playlist?list=${item.id}" }
+        runCatching {
+            val info = PlaylistInfo.getInfo(ServiceList.YouTube, targetUrl)
+            info.relatedItems.filterIsInstance<StreamInfoItem>()
+                .mapNotNull { it.toSong(info.name ?: item.title) }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun getRelatedSongs(song: Song, limit: Int = 10): List<Song> = withContext(Dispatchers.IO) {
@@ -189,20 +298,21 @@ class YouTubeMusicEngine {
         val related = runCatching {
             val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl(videoId))
             info.relatedItems.filterIsInstance<StreamInfoItem>()
-                .mapNotNull { it.toSong("Up Next") }
+                .mapNotNull { it.toSong("Radio") }
                 .filter { it.id != videoId }
                 .distinctBy { it.id }
                 .take(limit)
         }.getOrDefault(emptyList())
         if (related.isNotEmpty()) return@withContext related
-        searchSongsOnly("${song.artist} songs", limit).filter { it.id != videoId }
+        runCatching { searchSongsSync("${song.artist} songs", limit).filter { it.id != videoId } }.getOrDefault(emptyList())
     }
 
     suspend fun resolveAudioStream(
         videoId: String,
         quality: AudioQuality = AudioQuality.HIGH,
     ): ResolvedStream = withContext(Dispatchers.IO) {
-        val cached = streamCache.get(videoId)
+        val cacheKey = "$videoId:${quality.name}"
+        val cached = streamCache.get(cacheKey)
         if (cached != null && System.currentTimeMillis() < cached.expiresAtMs - 120_000L) {
             return@withContext cached
         }
@@ -223,18 +333,17 @@ class YouTubeMusicEngine {
             expiresAtMs = expiryMs,
             bitrateKbps = chosen.averageBitrate.coerceAtLeast(0),
         )
-        streamCache.put(videoId, resolved)
+        streamCache.put(cacheKey, resolved)
         resolved
     }
 
     private fun pickBestAudio(streams: List<AudioStream>, quality: AudioQuality): AudioStream? {
         if (streams.isEmpty()) return null
-        // Prefer M4A (AAC) for universal hardware decoding + fast seek, fall back to WEBM/Opus
         val m4a = streams.filter { it.format?.mimeType?.contains("mp4", ignoreCase = true) == true }
         val pool = if (m4a.isNotEmpty()) m4a else streams
         return when (quality) {
             AudioQuality.LOW -> pool.minByOrNull { it.averageBitrate.takeIf { b -> b > 0 } ?: 9999 }
-            AudioQuality.NORMAL -> pool.minByOrNull { kotlin.math.abs((it.averageBitrate.takeIf { b -> b > 0 } ?: 128) - 128) }
+            AudioQuality.NORMAL -> pool.minByOrNull { abs((it.averageBitrate.takeIf { b -> b > 0 } ?: 128) - 128) }
             AudioQuality.HIGH -> pool.maxByOrNull { it.averageBitrate }
         } ?: streams.firstOrNull()
     }
@@ -249,17 +358,22 @@ class YouTubeMusicEngine {
                     }
                 }
                 is PlaylistInfoItem -> {
-                    if (filter == SearchFilter.ALL || filter == SearchFilter.PLAYLISTS) {
+                    if (filter == SearchFilter.ALL || filter == SearchFilter.PLAYLISTS || filter == SearchFilter.ALBUMS) {
                         val id = extractPlaylistId(item.url) ?: item.url
-                        val art = item.thumbnails.maxByOrNull { it.height }?.url
-                        val countText = if (item.streamCount > 0) "${item.streamCount} tracks" else "Playlist"
+                        val art = item.thumbnails.maxByOrNull { it.height }?.url?.let(::upscaleThumb)
+                        val isAlbum = filter == SearchFilter.ALBUMS
+                        val countText = if (item.streamCount > 0) "${item.streamCount} tracks" else if (isAlbum) "Album" else "Playlist"
                         out += SearchResult.Collection(
                             BrowseItem(
                                 id = id,
-                                title = item.name ?: "Playlist",
-                                subtitle = listOfNotNull(item.uploaderName?.takeIf { it.isNotBlank() }, countText).joinToString(" • "),
+                                title = item.name ?: if (isAlbum) "Album" else "Playlist",
+                                subtitle = listOfNotNull(
+                                    if (isAlbum) "Album" else "Playlist",
+                                    item.uploaderName?.takeIf { it.isNotBlank() },
+                                    countText.takeIf { !it.equals("Playlist", true) && !it.equals("Album", true) },
+                                ).joinToString(" • "),
                                 artworkUrl = art,
-                                type = BrowseType.PLAYLIST,
+                                type = if (isAlbum) BrowseType.ALBUM else BrowseType.PLAYLIST,
                                 url = item.url,
                             ),
                         )
@@ -268,7 +382,7 @@ class YouTubeMusicEngine {
                 is ChannelInfoItem -> {
                     if (filter == SearchFilter.ALL || filter == SearchFilter.ARTISTS) {
                         val id = extractChannelId(item.url) ?: item.url
-                        val art = item.thumbnails.maxByOrNull { it.height }?.url
+                        val art = item.thumbnails.maxByOrNull { it.height }?.url?.let(::upscaleThumb)
                         out += SearchResult.Collection(
                             BrowseItem(
                                 id = id,

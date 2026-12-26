@@ -1,28 +1,41 @@
 package com.ankush.spotify.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -57,6 +70,8 @@ import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.NightlightRound
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -90,14 +105,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -109,6 +128,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.ankush.spotify.R
+import com.ankush.spotify.model.DownloadState
 import com.ankush.spotify.model.EqBand
 import com.ankush.spotify.model.EqPreset
 import com.ankush.spotify.model.Playlist
@@ -117,6 +137,173 @@ import com.ankush.spotify.model.SleepTimerOption
 import com.ankush.spotify.model.Song
 import com.ankush.spotify.ui.theme.SpotifyTokens
 import com.ankush.spotify.ui.theme.rememberDominantColor
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/** Subtle tactile shrink on press matching real Spotify mobile controls. */
+fun Modifier.pressScale(target: Float = 0.96f): Modifier = composed {
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) target else 1f,
+        animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
+        label = "pressScale",
+    )
+    graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            pressed = true
+            waitForUpOrCancellation()
+            pressed = false
+        }
+    }
+}
+
+@Composable
+fun AnimatedPlayIcon(isPlaying: Boolean, content: @Composable (Boolean) -> Unit) {
+    AnimatedContent(
+        targetState = isPlaying,
+        transitionSpec = {
+            (fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.65f)) togetherWith
+                (fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.65f))
+        },
+        label = "playIcon",
+    ) { playing -> content(playing) }
+}
+
+/** Authentic thin Spotify progress scrubber (3dp bar, growing thumb while dragging). */
+@Composable
+fun SpotifyThinScrubber(
+    fraction: Float,
+    onDragStart: () -> Unit,
+    onDragChange: (Float) -> Unit,
+    onDragEnd: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragging by remember { mutableStateOf(false) }
+    var localFrac by remember { mutableFloatStateOf(fraction) }
+    val shown = if (dragging) localFrac else fraction.coerceIn(0f, 1f)
+    val thumbRadius by animateDpAsState(if (dragging) 7.5.dp else 5.5.dp, label = "thumbR")
+    val trackHeight by animateDpAsState(if (dragging) 4.dp else 2.8.dp, label = "trackH")
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    onDragEnd(f)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        dragging = true
+                        localFrac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        onDragStart()
+                        onDragChange(localFrac)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        localFrac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        onDragChange(localFrac)
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        onDragEnd(localFrac)
+                    },
+                    onDragCancel = { dragging = false },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(18.dp)) {
+            val cy = size.height / 2f
+            val h = trackHeight.toPx()
+            val r = CornerRadius(h / 2f, h / 2f)
+            val fillW = size.width * shown
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.24f),
+                topLeft = Offset(0f, cy - h / 2f),
+                size = Size(size.width, h),
+                cornerRadius = r,
+            )
+            if (fillW > 0f) {
+                drawRoundRect(
+                    color = if (dragging) SpotifyTokens.Green else Color.White,
+                    topLeft = Offset(0f, cy - h / 2f),
+                    size = Size(fillW, h),
+                    cornerRadius = r,
+                )
+            }
+            drawCircle(
+                color = Color.White,
+                radius = thumbRadius.toPx(),
+                center = Offset(fillW.coerceIn(0f, size.width), cy),
+            )
+        }
+    }
+}
+
+@Composable
+fun ShimmerSongRows(count: Int = 6) {
+    val pulse by rememberInfiniteTransition(label = "skel").animateFloat(
+        initialValue = 0.05f,
+        targetValue = 0.14f,
+        animationSpec = infiniteRepeatable(tween(780), RepeatMode.Reverse),
+        label = "skelA",
+    )
+    val c = Color.White.copy(alpha = pulse)
+    Column(Modifier.fillMaxWidth().padding(horizontal = SpotifyTokens.Gutter)) {
+        repeat(count) {
+            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(50.dp).clip(SpotifyTokens.ArtShape).background(c))
+                Spacer(Modifier.width(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.width(190.dp).height(13.dp).clip(SpotifyTokens.ArtShape).background(c))
+                    Box(Modifier.width(115.dp).height(11.dp).clip(SpotifyTokens.ArtShape).background(c))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ShimmerHomeFeed() {
+    val pulse by rememberInfiniteTransition(label = "skelHome").animateFloat(
+        initialValue = 0.05f,
+        targetValue = 0.14f,
+        animationSpec = infiniteRepeatable(tween(780), RepeatMode.Reverse),
+        label = "skelHA",
+    )
+    val c = Color.White.copy(alpha = pulse)
+    Column(Modifier.fillMaxWidth().padding(horizontal = SpotifyTokens.Gutter), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            repeat(4) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f).height(56.dp).clip(SpotifyTokens.CardShape).background(c))
+                    Box(Modifier.weight(1f).height(56.dp).clip(SpotifyTokens.CardShape).background(c))
+                }
+            }
+        }
+        repeat(2) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.width(140.dp).height(18.dp).clip(SpotifyTokens.ArtShape).background(c))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    repeat(3) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(144.dp).clip(SpotifyTokens.CardShape).background(c))
+                            Box(Modifier.width(110.dp).height(12.dp).clip(SpotifyTokens.ArtShape).background(c))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun AppAvatar(
@@ -131,6 +318,7 @@ fun AppAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
+            .pressScale(0.92f)
             .clickable(onClick = onClick),
     )
 }
@@ -150,7 +338,7 @@ fun SpotifyArtwork(
         Icon(
             imageVector = Icons.Rounded.MusicNote,
             contentDescription = null,
-            tint = SpotifyTokens.TextSecondary.copy(alpha = 0.55f),
+            tint = SpotifyTokens.TextSecondary.copy(alpha = 0.45f),
             modifier = Modifier.size(22.dp),
         )
         if (!url.isNullOrBlank()) {
@@ -170,9 +358,9 @@ fun PlayingBars(
     modifier: Modifier = Modifier,
 ) {
     val transition = rememberInfiniteTransition(label = "bars")
-    val h1 by transition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse), label = "b1")
-    val h2 by transition.animateFloat(0.95f, 0.2f, infiniteRepeatable(tween(380, easing = LinearEasing), RepeatMode.Reverse), label = "b2")
-    val h3 by transition.animateFloat(0.4f, 0.9f, infiniteRepeatable(tween(500, easing = LinearEasing), RepeatMode.Reverse), label = "b3")
+    val h1 by transition.animateFloat(0.22f, 1f, infiniteRepeatable(tween(420, easing = LinearEasing), RepeatMode.Reverse), label = "b1")
+    val h2 by transition.animateFloat(0.95f, 0.2f, infiniteRepeatable(tween(370, easing = LinearEasing), RepeatMode.Reverse), label = "b2")
+    val h3 by transition.animateFloat(0.35f, 0.9f, infiniteRepeatable(tween(490, easing = LinearEasing), RepeatMode.Reverse), label = "b3")
 
     Row(
         modifier = modifier.height(14.dp),
@@ -182,7 +370,7 @@ fun PlayingBars(
         listOf(h1, h2, h3).forEach { frac ->
             Box(
                 Modifier
-                    .width(3.dp)
+                    .width(2.8.dp)
                     .fillMaxHeight(frac)
                     .clip(RoundedCornerShape(1.5.dp))
                     .background(color),
@@ -197,6 +385,8 @@ fun SongListRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     isDownloaded: Boolean,
+    downloadState: DownloadState? = null,
+    indexNumber: Int? = null,
     onClick: () -> Unit,
     onMenuClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -204,10 +394,20 @@ fun SongListRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .pressScale(0.985f)
             .clickable(onClick = onClick)
             .padding(start = SpotifyTokens.Gutter, end = 4.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (indexNumber != null) {
+            Text(
+                text = indexNumber.toString(),
+                color = if (isCurrent) SpotifyTokens.Green else SpotifyTokens.TextSecondary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.width(24.dp),
+            )
+        }
         SpotifyArtwork(
             url = song.artworkUrl,
             cornerRadius = 4.dp,
@@ -219,12 +419,19 @@ fun SongListRow(
                 text = song.title,
                 color = if (isCurrent) SpotifyTokens.Green else Color.White,
                 fontSize = 15.sp,
-                fontWeight = if (isCurrent) FontWeight.W700 else FontWeight.W500,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isDownloaded) {
+                if (downloadState?.inProgress == true) {
+                    CircularProgressIndicator(
+                        progress = { downloadState.progress.coerceIn(0.05f, 1f) },
+                        color = SpotifyTokens.Green,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(13.dp).padding(end = 4.dp),
+                    )
+                } else if (isDownloaded) {
                     Icon(
                         imageVector = Icons.Rounded.DownloadDone,
                         contentDescription = "Downloaded",
@@ -265,6 +472,7 @@ fun SpotifyMiniPlayer(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onToggleLike: () -> Unit,
+    onOpenEq: () -> Unit,
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -276,10 +484,11 @@ fun SpotifyMiniPlayer(
             blue = dominant.blue * 0.72f,
             alpha = 1f,
         ),
-        animationSpec = tween(320),
+        animationSpec = tween(360),
         label = "miniBg",
     )
-    var dragAccum by remember { mutableFloatStateOf(0f) }
+    val swipeOffset = remember(song.id) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
 
     Column(
         modifier = modifier
@@ -289,47 +498,59 @@ fun SpotifyMiniPlayer(
             .clickable(onClick = onExpand)
             .pointerInput(song.id) {
                 detectHorizontalDragGestures(
-                    onDragStart = { dragAccum = 0f },
                     onDragEnd = {
-                        if (dragAccum < -90f) onNext()
-                        else if (dragAccum > 90f) onPrevious()
-                        dragAccum = 0f
+                        if (abs(swipeOffset.value) > size.width * 0.22f) {
+                            if (swipeOffset.value < 0f) onNext() else onPrevious()
+                        }
+                        scope.launch { swipeOffset.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
                     },
-                    onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
+                    onDragCancel = {
+                        scope.launch { swipeOffset.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
+                    },
+                    onHorizontalDrag = { _, delta ->
+                        scope.launch { swipeOffset.snapTo((swipeOffset.value + delta).coerceIn(-220f, 220f)) }
+                    },
                 )
             },
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(58.dp)
                 .padding(start = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SpotifyArtwork(
                 url = song.artworkUrl,
                 cornerRadius = 4.dp,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(42.dp),
             )
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .graphicsLayer { translationX = swipeOffset.value * 0.45f },
+            ) {
                 Text(
                     text = song.title,
                     color = Color.White,
                     fontSize = 13.5.sp,
-                    fontWeight = FontWeight.W700,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                 )
                 Text(
                     text = song.artist,
-                    color = Color.White.copy(alpha = 0.76f),
+                    color = Color.White.copy(alpha = 0.78f),
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onToggleLike, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = onOpenEq, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Outlined.Equalizer, "Audio EQ", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onToggleLike, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = if (isLiked) Icons.Rounded.CheckCircle else Icons.Outlined.AddCircleOutline,
                     contentDescription = "Like",
@@ -337,16 +558,18 @@ fun SpotifyMiniPlayer(
                     modifier = Modifier.size(22.dp),
                 )
             }
-            IconButton(onClick = onPlayPause, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onPlayPause, modifier = Modifier.size(40.dp).pressScale(0.9f)) {
                 if (isBuffering) {
                     CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                 } else {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp),
-                    )
+                    AnimatedPlayIcon(isPlaying) { playing ->
+                        Icon(
+                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (playing) "Pause" else "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                 }
             }
         }
@@ -358,7 +581,7 @@ fun SpotifyMiniPlayer(
         ) {
             val frac = progress.coerceIn(0f, 1f)
             val r = CornerRadius(size.height / 2f, size.height / 2f)
-            drawRoundRect(color = Color.White.copy(alpha = 0.25f), cornerRadius = r)
+            drawRoundRect(color = Color.White.copy(alpha = 0.24f), cornerRadius = r)
             if (frac > 0f) {
                 drawRoundRect(color = Color.White, size = Size(size.width * frac, size.height), cornerRadius = r)
             }
@@ -376,7 +599,7 @@ fun SpotifyBottomNavBar(
     val brush = remember {
         Brush.verticalGradient(
             0f to Color.Transparent,
-            0.22f to Color(0xE6000000),
+            0.22f to Color(0xE8000000),
             0.55f to Color(0xFA000000),
             1f to Color.Black,
         )
@@ -418,6 +641,7 @@ private fun NavItem(
     val tint by animateColorAsState(if (selected) Color.White else SpotifyTokens.TextSecondary, tween(140), label = "nav")
     Column(
         modifier = modifier
+            .pressScale(0.92f)
             .clickable(remember { MutableInteractionSource() }, null, onClick = onClick)
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -428,7 +652,7 @@ private fun NavItem(
             text = label,
             color = tint,
             fontSize = 10.5.sp,
-            fontWeight = if (selected) FontWeight.W700 else FontWeight.W400,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -459,7 +683,7 @@ fun ProfileDrawer(
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(0.82f)
+                    .fillMaxWidth(0.84f)
                     .background(SpotifyTokens.Sheet)
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .padding(top = 18.dp),
@@ -471,17 +695,17 @@ fun ProfileDrawer(
                     AppAvatar(size = 48.dp, onClick = {})
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Spotify", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.W700)
-                        Text("Personal standalone player", color = SpotifyTokens.TextSecondary, fontSize = 12.5.sp)
+                        Text("Spotify", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("View library & settings", color = SpotifyTokens.TextSecondary, fontSize = 12.5.sp)
                     }
                 }
                 HorizontalDivider(color = SpotifyTokens.Divider)
                 Spacer(Modifier.height(8.dp))
-                SheetRow(Icons.Outlined.History, "Recently played", "Your listening history") { onDismiss(); onOpenHistory() }
+                SheetRow(Icons.Outlined.History, "Recents", "Your listening history") { onDismiss(); onOpenHistory() }
                 SheetRow(Icons.Outlined.DownloadForOffline, "Downloads", "Saved offline songs") { onDismiss(); onOpenDownloads() }
                 SheetRow(Icons.Outlined.FolderOpen, "Local files", "Audio stored on this phone") { onDismiss(); onOpenLocalFiles() }
-                SheetRow(Icons.Outlined.Equalizer, "Equalizer", "Presets and bass boost") { onDismiss(); onOpenEqualizer() }
-                SheetRow(Icons.Outlined.Settings, "Settings and privacy", "Audio quality, storage & info") { onDismiss(); onOpenSettings() }
+                SheetRow(Icons.Outlined.Equalizer, "Equalizer & audio", "Presets, bass & loudness") { onDismiss(); onOpenEqualizer() }
+                SheetRow(Icons.Outlined.Settings, "Settings and privacy", "Playback, storage & backup") { onDismiss(); onOpenSettings() }
             }
         }
     }
@@ -502,6 +726,13 @@ fun CreateSheet(
         shape = SpotifyTokens.SheetShape,
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+            Text(
+                "Create",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+            )
             SheetRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Playlist", "Build a playlist with songs") {
                 onDismiss(); onCreatePlaylist()
             }
@@ -522,13 +753,16 @@ fun SongMenuSheet(
     isLiked: Boolean,
     isDownloaded: Boolean,
     sleepRemaining: String?,
+    speed: Float,
     onDismiss: () -> Unit,
     onToggleLike: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    onOpenArtist: () -> Unit,
     onDownload: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onOpenSpeed: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onShare: () -> Unit,
 ) {
@@ -546,7 +780,7 @@ fun SongMenuSheet(
                 SpotifyArtwork(song.artworkUrl, cornerRadius = 4.dp, modifier = Modifier.size(48.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(song.title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.W700, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(song.title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(song.artist, color = SpotifyTokens.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -554,16 +788,11 @@ fun SongMenuSheet(
             SheetRow(if (isLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder, if (isLiked) "Remove from Liked Songs" else "Add to Liked Songs", null, if (isLiked) SpotifyTokens.Green else Color.White) {
                 onToggleLike(); onDismiss()
             }
-            SheetRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", null) {
-                onDismiss(); onAddToPlaylist()
-            }
-            SheetRow(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next", null) {
-                onPlayNext(); onDismiss()
-            }
-            SheetRow(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", null) {
-                onAddToQueue(); onDismiss()
-            }
+            SheetRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", null) { onDismiss(); onAddToPlaylist() }
+            SheetRow(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next", null) { onPlayNext(); onDismiss() }
+            SheetRow(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", null) { onAddToQueue(); onDismiss() }
             if (!song.isLocal) {
+                SheetRow(Icons.Rounded.Search, "View artist", song.artist) { onDismiss(); onOpenArtist() }
                 SheetRow(
                     if (isDownloaded) Icons.Rounded.DeleteOutline else Icons.Outlined.DownloadForOffline,
                     if (isDownloaded) "Remove download" else "Download offline",
@@ -571,7 +800,8 @@ fun SongMenuSheet(
                     if (isDownloaded) SpotifyTokens.Green else Color.White,
                 ) { onDownload(); onDismiss() }
             }
-            SheetRow(Icons.Outlined.Equalizer, "Equalizer", null) { onDismiss(); onOpenEqualizer() }
+            SheetRow(Icons.Outlined.Equalizer, "Equalizer & bass boost", null) { onDismiss(); onOpenEqualizer() }
+            SheetRow(Icons.Outlined.Speed, "Playback speed", "${"%.2f".format(speed).trimEnd('0').trimEnd('.')}x") { onDismiss(); onOpenSpeed() }
             SheetRow(Icons.Outlined.NightlightRound, "Sleep timer", sleepRemaining) { onDismiss(); onOpenSleepTimer() }
             SheetRow(Icons.Rounded.Share, "Share", null) { onShare(); onDismiss() }
         }
@@ -593,22 +823,12 @@ fun AddToPlaylistSheet(
         shape = SpotifyTokens.SheetShape,
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            Text(
-                "Add to playlist",
-                color = Color.White,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.W700,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            )
-            SheetRow(Icons.Outlined.Add, "New playlist", null, SpotifyTokens.Green) {
-                onDismiss(); onCreateNew()
-            }
+            Text("Add to playlist", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            SheetRow(Icons.Outlined.Add, "New playlist", null, SpotifyTokens.Green) { onDismiss(); onCreateNew() }
             HorizontalDivider(color = SpotifyTokens.Divider)
             LazyColumn(Modifier.height(260.dp)) {
                 items(playlists, key = { it.id }) { pl ->
-                    SheetRow(Icons.Rounded.MusicNote, pl.name, "${pl.songCount} songs") {
-                        onPick(pl); onDismiss()
-                    }
+                    SheetRow(Icons.Rounded.MusicNote, pl.name, "${pl.songCount} songs") { onPick(pl); onDismiss() }
                 }
             }
         }
@@ -624,13 +844,13 @@ fun CreatePlaylistDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SpotifyTokens.Sheet,
-        title = { Text("New playlist", color = Color.White, fontWeight = FontWeight.W700) },
+        title = { Text("Give your playlist a name", color = Color.White, fontWeight = FontWeight.Bold) },
         text = {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
-                placeholder = { Text("Playlist name", color = SpotifyTokens.TextSecondary) },
+                placeholder = { Text("My playlist", color = SpotifyTokens.TextSecondary) },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = SpotifyTokens.Green,
                     unfocusedBorderColor = SpotifyTokens.TextSecondary,
@@ -641,14 +861,9 @@ fun CreatePlaylistDialog(
             )
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        onCreate(name.trim())
-                        onDismiss()
-                    }
-                },
-            ) { Text("Create", color = SpotifyTokens.Green, fontWeight = FontWeight.W700) }
+            TextButton(onClick = { if (name.isNotBlank()) { onCreate(name.trim()); onDismiss() } }) {
+                Text("Create", color = SpotifyTokens.Green, fontWeight = FontWeight.Bold)
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel", color = SpotifyTokens.TextSecondary) }
@@ -663,10 +878,12 @@ fun EqualizerSheet(
     preset: EqPreset,
     bands: List<EqBand>,
     bassBoost: Int,
+    loudnessGain: Int,
     onToggleEnabled: (Boolean) -> Unit,
     onSelectPreset: (EqPreset) -> Unit,
     onBandChange: (Int, Int) -> Unit,
     onBassChange: (Int) -> Unit,
+    onLoudnessChange: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -677,7 +894,7 @@ fun EqualizerSheet(
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Equalizer", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.W700, modifier = Modifier.weight(1f))
+                Text("Equalizer", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 Switch(
                     checked = enabled,
                     onCheckedChange = onToggleEnabled,
@@ -695,17 +912,17 @@ fun EqualizerSheet(
                             .clickable { onSelectPreset(item) }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                     ) {
-                        Text(item.label, color = if (selected) Color.Black else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.W600)
+                        Text(item.label, color = if (selected) Color.Black else Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             if (bands.isEmpty()) {
                 Text(
-                    "Start playing a song to activate hardware equalizer bands.",
+                    "Play a song first to unlock live hardware EQ bands.",
                     color = SpotifyTokens.TextSecondary,
                     fontSize = 13.sp,
-                    modifier = Modifier.padding(vertical = 12.dp),
+                    modifier = Modifier.padding(vertical = 10.dp),
                 )
             } else {
                 bands.forEach { band ->
@@ -725,9 +942,8 @@ fun EqualizerSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Bass", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.W600, modifier = Modifier.width(56.dp))
+                Text("Bass", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(56.dp))
                 Slider(
                     value = bassBoost.toFloat(),
                     onValueChange = { onBassChange(it.toInt()) },
@@ -737,6 +953,58 @@ fun EqualizerSheet(
                     modifier = Modifier.weight(1f),
                 )
                 Text("${bassBoost / 10}%", color = SpotifyTokens.TextSecondary, fontSize = 12.sp, modifier = Modifier.width(42.dp))
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Boost", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(56.dp))
+                Slider(
+                    value = loudnessGain.toFloat(),
+                    onValueChange = { onLoudnessChange(it.toInt()) },
+                    valueRange = 0f..1000f,
+                    enabled = enabled,
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = SpotifyTokens.Green),
+                    modifier = Modifier.weight(1f),
+                )
+                Text("+${loudnessGain / 100}dB", color = SpotifyTokens.TextSecondary, fontSize = 12.sp, modifier = Modifier.width(42.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SpeedSheet(
+    currentSpeed: Float,
+    onSelect: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = SpotifyTokens.Sheet,
+        shape = SpotifyTokens.SheetShape,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Text("Playback speed", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
+            HorizontalDivider(color = SpotifyTokens.Divider)
+            speeds.forEach { sp ->
+                val selected = abs(sp - currentSpeed) < 0.01f
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(sp); onDismiss() }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${"%.2f".format(sp).trimEnd('0').trimEnd('.')}x${if (sp == 1.0f) " (Normal)" else ""}",
+                        color = if (selected) SpotifyTokens.Green else Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected) Icon(Icons.Rounded.Check, null, tint = SpotifyTokens.Green)
+                }
             }
         }
     }
@@ -756,21 +1024,13 @@ fun SleepTimerSheet(
         shape = SpotifyTokens.SheetShape,
     ) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Sleep timer", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.W700, modifier = Modifier.weight(1f))
-                if (remaining != null) {
-                    Text(remaining, color = SpotifyTokens.Green, fontSize = 14.sp, fontWeight = FontWeight.W700)
-                }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Sleep timer", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (remaining != null) Text(remaining, color = SpotifyTokens.Green, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
             HorizontalDivider(color = SpotifyTokens.Divider)
             SleepTimerOption.entries.forEach { opt ->
-                SheetRow(Icons.Outlined.NightlightRound, opt.label, null) {
-                    onSelect(opt)
-                    onDismiss()
-                }
+                SheetRow(Icons.Outlined.NightlightRound, opt.label, null) { onSelect(opt); onDismiss() }
             }
         }
     }
@@ -794,7 +1054,7 @@ fun SheetRow(
         Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (tint == SpotifyTokens.Green) SpotifyTokens.Green else Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.W500)
+            Text(title, color = if (tint == SpotifyTokens.Green) SpotifyTokens.Green else if (tint == SpotifyTokens.Error) SpotifyTokens.Error else Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
             if (!subtitle.isNullOrBlank()) {
                 Text(subtitle, color = SpotifyTokens.TextSecondary, fontSize = 12.5.sp)
             }

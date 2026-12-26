@@ -31,11 +31,29 @@ enum class BrowseType {
     ARTIST,
 }
 
+enum class ShelfStyle {
+    SONGS,
+    COLLECTIONS,
+    ARTISTS,
+}
+
 @Immutable
 data class HomeShelf(
     val title: String,
+    val style: ShelfStyle = ShelfStyle.SONGS,
     val songs: List<Song> = emptyList(),
     val collections: List<BrowseItem> = emptyList(),
+)
+
+@Immutable
+data class ArtistPageData(
+    val item: BrowseItem,
+    val bannerUrl: String? = null,
+    val avatarUrl: String? = null,
+    val audienceText: String = "Artist",
+    val bioText: String = "",
+    val topSongs: List<Song> = emptyList(),
+    val relatedItems: List<BrowseItem> = emptyList(),
 )
 
 @Immutable
@@ -64,6 +82,7 @@ data class LyricsResult(
 enum class SearchFilter(val label: String) {
     ALL("All"),
     SONGS("Songs"),
+    ALBUMS("Albums"),
     PLAYLISTS("Playlists"),
     ARTISTS("Artists"),
 }
@@ -92,11 +111,11 @@ data class EqBand(
 
 enum class EqPreset(val label: String, val ratios: List<Float>) {
     FLAT("Flat", listOf(0f, 0f, 0f, 0f, 0f)),
-    BASS_BOOST("Bass Boost", listOf(0.8f, 0.55f, 0.1f, 0.05f, 0.15f)),
+    BASS_BOOST("Bass Boost", listOf(0.85f, 0.55f, 0.1f, 0.05f, 0.15f)),
     POP("Pop", listOf(-0.1f, 0.35f, 0.6f, 0.4f, -0.05f)),
     ROCK("Rock", listOf(0.55f, 0.25f, -0.15f, 0.3f, 0.6f)),
-    HIP_HOP("Hip-Hop", listOf(0.75f, 0.4f, -0.1f, 0.2f, 0.35f)),
-    VOCAL("Vocal", listOf(-0.2f, 0.15f, 0.65f, 0.45f, 0.05f)),
+    HIP_HOP("Hip-Hop", listOf(0.78f, 0.4f, -0.1f, 0.2f, 0.35f)),
+    VOCAL("Vocal", listOf(-0.2f, 0.15f, 0.68f, 0.45f, 0.05f)),
     JAZZ("Jazz", listOf(0.35f, 0.2f, -0.1f, 0.25f, 0.45f)),
     CUSTOM("Custom", listOf(0f, 0f, 0f, 0f, 0f)),
 }

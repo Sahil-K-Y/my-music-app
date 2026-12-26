@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Cached
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.Equalizer
@@ -26,6 +27,8 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.NightlightRound
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,17 +53,22 @@ import com.ankush.spotify.ui.theme.SpotifyTokens
 fun SettingsScreen(
     quality: AudioQuality,
     autoplay: Boolean,
+    speed: Float,
     offlineSizeLabel: String,
+    cacheSizeLabel: String,
     sleepRemaining: String?,
     bottomPadding: Dp,
     onBack: () -> Unit,
     onCycleQuality: () -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
+    onOpenSpeed: () -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onScanLocal: () -> Unit,
+    onClearCache: () -> Unit,
     onClearDownloads: () -> Unit,
     onClearHistory: () -> Unit,
+    onExportBackup: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(SpotifyTokens.Bg)) {
         Row(
@@ -76,7 +84,7 @@ fun SettingsScreen(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
             }
             Spacer(Modifier.width(8.dp))
-            Text("Settings", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.W700)
+            Text("Settings", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
 
         LazyColumn(
@@ -91,8 +99,8 @@ fun SettingsScreen(
                     AppAvatar(size = 50.dp, onClick = {})
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Spotify", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.W700)
-                        Text("100% standalone personal build", color = SpotifyTokens.TextSecondary, fontSize = 13.sp)
+                        Text("Spotify", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Personal standalone player", color = SpotifyTokens.TextSecondary, fontSize = 13.sp)
                     }
                 }
                 HorizontalDivider(color = SpotifyTokens.Divider)
@@ -100,9 +108,8 @@ fun SettingsScreen(
             }
 
             item {
-                SheetRow(Icons.Outlined.GraphicEq, "Streaming & download quality", "${quality.label} (tap to cycle)") {
-                    onCycleQuality()
-                }
+                SheetRow(Icons.Outlined.GraphicEq, "Audio quality", "${quality.label} (tap to cycle)") { onCycleQuality() }
+                SheetRow(Icons.Outlined.Speed, "Playback speed", "${"%.2f".format(speed).trimEnd('0').trimEnd('.')}x") { onOpenSpeed() }
                 Row(
                     Modifier.fillMaxWidth().clickable { onToggleAutoplay(!autoplay) }.padding(horizontal = 18.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -110,7 +117,7 @@ fun SettingsScreen(
                     Icon(Icons.Outlined.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Autoplay similar songs", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.W500)
+                        Text("Autoplay similar songs", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
                         Text("Keep music playing after queue ends", color = SpotifyTokens.TextSecondary, fontSize = 12.5.sp)
                     }
                     Switch(
@@ -119,29 +126,21 @@ fun SettingsScreen(
                         colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = SpotifyTokens.Green),
                     )
                 }
-                SheetRow(Icons.Outlined.Equalizer, "Equalizer & bass boost", "5-band audio tuning & presets") {
-                    onOpenEqualizer()
-                }
-                SheetRow(Icons.Outlined.NightlightRound, "Sleep timer", sleepRemaining ?: "Off") {
-                    onOpenSleepTimer()
-                }
-                SheetRow(Icons.Outlined.FolderOpen, "Scan local files", "Refresh MP3/M4A songs from device") {
-                    onScanLocal()
-                }
+                SheetRow(Icons.Outlined.Equalizer, "Equalizer, bass & loudness", "5-band EQ + bass + boost") { onOpenEqualizer() }
+                SheetRow(Icons.Outlined.NightlightRound, "Sleep timer", sleepRemaining ?: "Off") { onOpenSleepTimer() }
+                SheetRow(Icons.Outlined.FolderOpen, "Scan local files", "Refresh MP3/M4A songs from device") { onScanLocal() }
                 SheetRow(Icons.Outlined.DownloadForOffline, "Offline downloads storage", "$offlineSizeLabel used") {}
-                SheetRow(Icons.Outlined.DeleteOutline, "Clear all downloads", "Delete offline audio files", SpotifyTokens.Error) {
-                    onClearDownloads()
-                }
-                SheetRow(Icons.Outlined.History, "Clear listening history", "Remove recently played list") {
-                    onClearHistory()
-                }
+                SheetRow(Icons.Outlined.Cached, "Clear streaming cache", "$cacheSizeLabel cached (max 150 MB)") { onClearCache() }
+                SheetRow(Icons.Outlined.Share, "Export library backup (JSON)", "Share Liked Songs & playlists") { onExportBackup() }
+                SheetRow(Icons.Outlined.DeleteOutline, "Clear all downloads", "Delete offline audio files", SpotifyTokens.Error) { onClearDownloads() }
+                SheetRow(Icons.Outlined.History, "Clear listening history", "Remove recently played list") { onClearHistory() }
             }
 
             item {
                 Spacer(Modifier.height(18.dp))
                 Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
-                    Text("Version ${BuildConfig.VERSION_NAME}", color = SpotifyTokens.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.W500)
-                    Text("Live streaming via YouTube Music • Synced lyrics via LRCLIB", color = SpotifyTokens.TextSecondary.copy(alpha = 0.7f), fontSize = 12.sp)
+                    Text("Version ${BuildConfig.VERSION_NAME}", color = SpotifyTokens.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Standalone build • YouTube Music + LRCLIB synced lyrics", color = SpotifyTokens.TextSecondary.copy(alpha = 0.7f), fontSize = 12.sp)
                 }
             }
         }

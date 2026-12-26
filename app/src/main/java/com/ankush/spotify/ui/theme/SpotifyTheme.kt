@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -23,11 +25,20 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.ankush.spotify.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
+
+val FigtreeFamily = FontFamily(
+    Font(R.font.figtree_400, FontWeight.Normal),
+    Font(R.font.figtree_500, FontWeight.Medium),
+    Font(R.font.figtree_600, FontWeight.SemiBold),
+    Font(R.font.figtree_700, FontWeight.Bold),
+    Font(R.font.figtree_800, FontWeight.ExtraBold),
+)
 
 object SpotifyTokens {
     val Bg = Color(0xFF121212)
@@ -39,6 +50,7 @@ object SpotifyTokens {
     val GreenDeep = Color(0xFF1DB954)
     val TextPrimary = Color.White
     val TextSecondary = Color(0xFFB3B3B3)
+    val TextMuted = Color(0xFF7A7A7A)
     val Divider = Color.White.copy(alpha = 0.08f)
     val Error = Color(0xFFF3727F)
     val Gutter = 16.dp
@@ -46,7 +58,7 @@ object SpotifyTokens {
     val ArtShape = RoundedCornerShape(4.dp)
     val CardShape = RoundedCornerShape(6.dp)
     val LyricsCardShape = RoundedCornerShape(12.dp)
-    val SheetShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+    val SheetShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
     val PillShape = RoundedCornerShape(999.dp)
 
     val LikedGradient = Brush.linearGradient(
@@ -78,12 +90,17 @@ private val SpotifyColorScheme = darkColorScheme(
 )
 
 private val SpotifyTypography = Typography(
-    headlineMedium = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.W700, letterSpacing = (-0.5).sp),
-    titleLarge = TextStyle(fontSize = 21.sp, fontWeight = FontWeight.W700, letterSpacing = (-0.3).sp),
-    titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.W700),
-    bodyMedium = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.W400),
-    bodySmall = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.W400),
-    labelMedium = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.W600),
+    displaySmall = TextStyle(fontFamily = FigtreeFamily, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp),
+    headlineMedium = TextStyle(fontFamily = FigtreeFamily, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+    titleLarge = TextStyle(fontFamily = FigtreeFamily, fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
+    titleMedium = TextStyle(fontFamily = FigtreeFamily, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+    titleSmall = TextStyle(fontFamily = FigtreeFamily, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+    bodyLarge = TextStyle(fontFamily = FigtreeFamily, fontSize = 15.5.sp, fontWeight = FontWeight.Medium),
+    bodyMedium = TextStyle(fontFamily = FigtreeFamily, fontSize = 14.sp, fontWeight = FontWeight.Normal),
+    bodySmall = TextStyle(fontFamily = FigtreeFamily, fontSize = 12.5.sp, fontWeight = FontWeight.Normal),
+    labelLarge = TextStyle(fontFamily = FigtreeFamily, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+    labelMedium = TextStyle(fontFamily = FigtreeFamily, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
+    labelSmall = TextStyle(fontFamily = FigtreeFamily, fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
 )
 
 @Composable
@@ -149,7 +166,7 @@ private fun sampleMutedColor(bitmap: Bitmap): Color {
             val b = (px and 0xFF) / 255.0
             val hi = max(r, max(g, b))
             val lo = min(r, min(g, b))
-            val w = 0.35 + (hi - lo) * 1.8
+            val w = 0.35 + (hi - lo) * 2.1
             rSum += r * w
             gSum += g * w
             bSum += b * w
@@ -164,8 +181,8 @@ private fun sampleMutedColor(bitmap: Bitmap): Color {
         ((bSum / wSum) * 255).toInt().coerceIn(0, 255),
         hsv,
     )
-    hsv[1] = hsv[1].coerceIn(0.28f, 0.72f)
-    hsv[2] = hsv[2].coerceIn(0.28f, 0.56f)
+    hsv[1] = hsv[1].coerceIn(0.32f, 0.78f)
+    hsv[2] = hsv[2].coerceIn(0.30f, 0.58f)
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 

@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ankush.spotify.model.AudioQuality
+import com.ankush.spotify.model.BrowseType
 import com.ankush.spotify.model.DetailTarget
 import com.ankush.spotify.model.RootTab
 import com.ankush.spotify.model.Song
@@ -49,8 +50,10 @@ import com.ankush.spotify.ui.components.EqualizerSheet
 import com.ankush.spotify.ui.components.ProfileDrawer
 import com.ankush.spotify.ui.components.SleepTimerSheet
 import com.ankush.spotify.ui.components.SongMenuSheet
+import com.ankush.spotify.ui.components.SpeedSheet
 import com.ankush.spotify.ui.components.SpotifyBottomNavBar
 import com.ankush.spotify.ui.components.SpotifyMiniPlayer
+import com.ankush.spotify.ui.screens.ArtistScreen
 import com.ankush.spotify.ui.screens.DetailScreen
 import com.ankush.spotify.ui.screens.HomeScreen
 import com.ankush.spotify.ui.screens.LibraryScreen
@@ -79,6 +82,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
     val selectedTab by vm.selectedTab.collectAsState()
     val detailStack by vm.detailStack.collectAsState()
     val detailSongs by vm.detailSongs.collectAsState()
+    val artistPage by vm.artistPage.collectAsState()
     val detailLoading by vm.detailLoading.collectAsState()
     val showPlayer by vm.showPlayer.collectAsState()
 
@@ -99,11 +103,13 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
     val playlists by vm.playlists.collectAsState()
     val downloadedSongs by vm.downloadedSongs.collectAsState()
     val downloadedIds by vm.downloads.downloadedIds.collectAsState()
+    val activeDownloads by vm.downloads.active.collectAsState()
     val localSongs by vm.localSongs.collectAsState()
     val history by vm.history.collectAsState()
     val savedCollections by vm.savedCollections.collectAsState()
 
     val currentSong by vm.currentSong.collectAsState()
+    val currentArtistCard by vm.currentArtistCard.collectAsState()
     val isPlaying by vm.isPlaying.collectAsState()
     val isBuffering by vm.isBuffering.collectAsState()
     val positionMs by vm.positionMs.collectAsState()
@@ -120,15 +126,18 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
 
     val quality by vm.settings.audioQuality.collectAsState()
     val autoplay by vm.settings.autoplay.collectAsState()
+    val speed by vm.settings.playbackSpeed.collectAsState()
     val eqEnabled by vm.equalizer.enabled.collectAsState()
     val eqPreset by vm.equalizer.preset.collectAsState()
     val eqBands by vm.equalizer.bands.collectAsState()
     val bassBoost by vm.equalizer.bassBoostStrength.collectAsState()
+    val loudnessGain by vm.equalizer.loudnessGain.collectAsState()
 
     var showDrawer by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
+    var showSpeed by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
     var menuSong by remember { mutableStateOf<Song?>(null) }
     var playlistTargetSong by remember { mutableStateOf<Song?>(null) }
@@ -142,7 +151,6 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
     val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) vm.scanLocalFiles() else vm.showNotice("Storage permission needed for local files")
     }
-
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
 
     LaunchedEffect(Unit) {
@@ -163,12 +171,10 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
     }
 
     val openLocalFiles: () -> Unit = {
-        if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
-            vm.openDetail(DetailTarget.LocalFiles)
-        } else {
+        if (ContextCompat.checkSelfPermission(context, audioPermission) != PackageManager.PERMISSION_GRANTED) {
             audioPermLauncher.launch(audioPermission)
-            vm.openDetail(DetailTarget.LocalFiles)
         }
+        vm.openDetail(DetailTarget.LocalFiles)
     }
 
     val activeDetail = detailStack.lastOrNull()
@@ -176,10 +182,28 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
         if (!vm.popDetail()) vm.selectTab(RootTab.HOME)
     }
 
-    val bottomPadding = if (currentSong != null) 144.dp else 82.dp
+    val bottomPadding = if (currentSong != null) 146.dp else 82.dp
 
     Box(Modifier.fillMaxSize().background(SpotifyTokens.Bg)) {
-        if (activeDetail != null) {
+        if (activeDetail is DetailTarget.RemoteCollection && activeDetail.item.type == BrowseType.ARTIST) {
+            val isFollowing = savedCollections.any { it.id == activeDetail.item.id }
+            ArtistScreen(
+                data = artistPage,
+                fallbackTitle = activeDetail.item.title,
+                fallbackArt = activeDetail.item.artworkUrl,
+                isLoading = detailLoading,
+                isFollowing = isFollowing,
+                currentSong = currentSong,
+                isPlaying = isPlaying,
+                downloadedIds = downloadedIds,
+                bottomPadding = bottomPadding,
+                onBack = { vm.popDetail() },
+                onToggleFollow = { vm.toggleSaveCollection(activeDetail.item) },
+                onPlayTop = vm::playQueue,
+                onSongMenu = { menuSong = it },
+                onOpenAlbum = { album -> vm.openDetail(DetailTarget.RemoteCollection(album)) },
+            )
+        } else if (activeDetail != null) {
             val isSaved = if (activeDetail is DetailTarget.RemoteCollection) {
                 savedCollections.any { it.id == activeDetail.item.id }
             } else false
@@ -191,6 +215,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                 currentSong = currentSong,
                 isPlaying = isPlaying,
                 downloadedIds = downloadedIds,
+                activeDownloads = activeDownloads,
                 bottomPadding = bottomPadding,
                 onBack = { vm.popDetail() },
                 onPlayAll = vm::playQueue,
@@ -198,6 +223,15 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                 onToggleSave = if (activeDetail is DetailTarget.RemoteCollection) {
                     { vm.toggleSaveCollection(activeDetail.item) }
                 } else null,
+                onDownloadAll = {
+                    val toGet = detailSongs.filter { !it.isLocal && it.id !in downloadedIds }
+                    if (toGet.isEmpty()) {
+                        vm.showNotice("All songs already offline")
+                    } else {
+                        toGet.take(10).forEach { vm.downloadSong(it) }
+                        vm.showNotice("Downloading ${toGet.take(10).size} songs…")
+                    }
+                },
                 onDeletePlaylist = if (activeDetail is DetailTarget.UserPlaylist) {
                     { vm.deletePlaylist(activeDetail.playlistId) }
                 } else null,
@@ -226,6 +260,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                     onRefresh = { vm.loadHome(homeChip, force = true) },
                     onAvatarClick = { showDrawer = true },
                     onSongClick = vm::playQueue,
+                    onCollectionClick = { vm.openDetail(DetailTarget.RemoteCollection(it)) },
                     onSongMenu = { menuSong = it },
                 )
                 RootTab.SEARCH -> SearchScreen(
@@ -267,7 +302,9 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                 RootTab.SETTINGS -> SettingsScreen(
                     quality = quality,
                     autoplay = autoplay,
+                    speed = speed,
                     offlineSizeLabel = vm.offlineStorageMb(),
+                    cacheSizeLabel = vm.streamCacheMb(),
                     sleepRemaining = sleepRemaining,
                     bottomPadding = bottomPadding,
                     onBack = { vm.selectTab(RootTab.HOME) },
@@ -276,6 +313,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                         vm.setAudioQuality(entries[(quality.ordinal + 1) % entries.size])
                     },
                     onToggleAutoplay = vm::setAutoplay,
+                    onOpenSpeed = { showSpeed = true },
                     onOpenEqualizer = { showEqualizer = true },
                     onOpenSleepTimer = { showSleepTimer = true },
                     onScanLocal = {
@@ -285,8 +323,22 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                             audioPermLauncher.launch(audioPermission)
                         }
                     },
+                    onClearCache = vm::clearStreamCache,
                     onClearDownloads = vm::clearAllDownloads,
                     onClearHistory = vm::clearHistory,
+                    onExportBackup = {
+                        val json = vm.exportLibraryBackup()
+                        context.startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Spotify Library Backup")
+                                    putExtra(Intent.EXTRA_TEXT, json)
+                                },
+                                "Export library backup",
+                            ),
+                        )
+                    },
                 )
             }
         }
@@ -305,6 +357,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                     onNext = vm::next,
                     onPrevious = vm::previous,
                     onToggleLike = { vm.toggleLike(song) },
+                    onOpenEq = { showEqualizer = true },
                     onExpand = { vm.setPlayerVisible(true) },
                 )
                 Spacer(Modifier.height(4.dp))
@@ -336,6 +389,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
             currentSong?.let { song ->
                 NowPlayingScreen(
                     song = song,
+                    artistCard = currentArtistCard,
                     isPlaying = isPlaying,
                     isBuffering = isBuffering,
                     positionMs = positionMs,
@@ -345,6 +399,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                     shuffleEnabled = shuffleEnabled,
                     repeatMode = repeatMode,
                     isLiked = song.id in likedIds,
+                    isDownloaded = song.id in downloadedIds,
                     lyricsResult = lyrics,
                     lyricsLoading = lyricsLoading,
                     sleepRemaining = sleepRemaining,
@@ -355,11 +410,13 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                     onSeekFraction = vm::seekToFraction,
                     onSeekMs = vm::seekToMs,
                     onToggleLike = { vm.toggleLike(song) },
+                    onDownload = { vm.downloadSong(song) },
                     onToggleShuffle = vm::toggleShuffle,
                     onCycleRepeat = vm::cycleRepeat,
                     onJumpToQueue = vm::jumpToQueueIndex,
                     onClearQueue = vm::clearUpcomingQueue,
                     onOpenMenu = { menuSong = song },
+                    onOpenArtist = { name -> vm.openArtistByName(name) },
                     onOpenEqualizer = { showEqualizer = true },
                     onOpenSleepTimer = { showSleepTimer = true },
                 )
@@ -389,13 +446,16 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
             isLiked = s.id in likedIds,
             isDownloaded = s.id in downloadedIds,
             sleepRemaining = sleepRemaining,
+            speed = speed,
             onDismiss = { menuSong = null },
             onToggleLike = { vm.toggleLike(s) },
             onAddToPlaylist = { playlistTargetSong = s },
             onPlayNext = { vm.addToQueueNext(s) },
             onAddToQueue = { vm.addToQueueEnd(s) },
+            onOpenArtist = { vm.openArtistByName(s.artist) },
             onDownload = { vm.downloadSong(s) },
             onOpenEqualizer = { showEqualizer = true },
+            onOpenSpeed = { showSpeed = true },
             onOpenSleepTimer = { showSleepTimer = true },
             onShare = {
                 val link = if (!s.isLocal) "https://music.youtube.com/watch?v=${s.id}" else s.title
@@ -427,11 +487,21 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
             preset = eqPreset,
             bands = eqBands,
             bassBoost = bassBoost,
+            loudnessGain = loudnessGain,
             onToggleEnabled = vm::setEqEnabled,
             onSelectPreset = vm::setEqPreset,
             onBandChange = vm::setEqBand,
             onBassChange = vm::setBassBoost,
+            onLoudnessChange = vm::setLoudnessBoost,
             onDismiss = { showEqualizer = false },
+        )
+    }
+
+    if (showSpeed) {
+        SpeedSheet(
+            currentSpeed = speed,
+            onSelect = vm::setPlaybackSpeed,
+            onDismiss = { showSpeed = false },
         )
     }
 

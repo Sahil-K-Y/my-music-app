@@ -19,6 +19,9 @@ class SettingsStore(context: Context) {
     private val _autoplay = MutableStateFlow(prefs.getBoolean(KEY_AUTOPLAY, true))
     val autoplay: StateFlow<Boolean> = _autoplay.asStateFlow()
 
+    private val _playbackSpeed = MutableStateFlow(prefs.getFloat(KEY_SPEED, 1.0f))
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
     private val _eqEnabled = MutableStateFlow(prefs.getBoolean(KEY_EQ_ENABLED, false))
     val eqEnabled: StateFlow<Boolean> = _eqEnabled.asStateFlow()
 
@@ -31,6 +34,9 @@ class SettingsStore(context: Context) {
     private val _bassBoost = MutableStateFlow(prefs.getInt(KEY_BASS_BOOST, 0))
     val bassBoost: StateFlow<Int> = _bassBoost.asStateFlow()
 
+    private val _loudnessBoost = MutableStateFlow(prefs.getInt(KEY_LOUDNESS, 0))
+    val loudnessBoost: StateFlow<Int> = _loudnessBoost.asStateFlow()
+
     fun setAudioQuality(q: AudioQuality) {
         prefs.edit().putString(KEY_QUALITY, q.name).apply()
         _audioQuality.value = q
@@ -39,6 +45,12 @@ class SettingsStore(context: Context) {
     fun setAutoplay(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTOPLAY, enabled).apply()
         _autoplay.value = enabled
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.75f, 2.0f)
+        prefs.edit().putFloat(KEY_SPEED, clamped).apply()
+        _playbackSpeed.value = clamped
     }
 
     fun setEqEnabled(enabled: Boolean) {
@@ -63,11 +75,19 @@ class SettingsStore(context: Context) {
         _bassBoost.value = clamped
     }
 
+    fun setLoudnessBoost(gainMb: Int) {
+        val clamped = gainMb.coerceIn(0, 1000)
+        prefs.edit().putInt(KEY_LOUDNESS, clamped).apply()
+        _loudnessBoost.value = clamped
+    }
+
     companion object {
         private const val KEY_QUALITY = "audio_quality"
         private const val KEY_AUTOPLAY = "autoplay"
+        private const val KEY_SPEED = "playback_speed"
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_PRESET = "eq_preset"
         private const val KEY_BASS_BOOST = "bass_boost"
+        private const val KEY_LOUDNESS = "loudness_boost"
     }
 }

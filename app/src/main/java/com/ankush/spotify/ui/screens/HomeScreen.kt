@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -37,18 +36,31 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ankush.spotify.model.BrowseItem
 import com.ankush.spotify.model.HomeShelf
+import com.ankush.spotify.model.ShelfStyle
 import com.ankush.spotify.model.Song
 import com.ankush.spotify.ui.components.AppAvatar
 import com.ankush.spotify.ui.components.PlayingBars
+import com.ankush.spotify.ui.components.ShimmerHomeFeed
 import com.ankush.spotify.ui.components.SpotifyArtwork
+import com.ankush.spotify.ui.components.pressScale
 import com.ankush.spotify.ui.theme.SpotifyTokens
 import com.ankush.spotify.ui.theme.rememberDominantColor
 
 private val HomeChips = listOf("All", "Punjabi", "Bollywood", "Chill", "Workout", "Global")
+private val MixStripeColors = listOf(
+    Color(0xFF1ED760),
+    Color(0xFFE91429),
+    Color(0xFFFFBC42),
+    Color(0xFF509BF5),
+    Color(0xFFAF2896),
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -60,11 +72,12 @@ fun HomeScreen(
     error: String?,
     currentSong: Song?,
     isPlaying: Boolean,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: Dp,
     onChipSelect: (String) -> Unit,
     onRefresh: () -> Unit,
     onAvatarClick: () -> Unit,
     onSongClick: (List<Song>, Int, String) -> Unit,
+    onCollectionClick: (BrowseItem) -> Unit,
     onSongMenu: (Song) -> Unit,
 ) {
     val quickItems = remember(history, shelves) {
@@ -78,18 +91,21 @@ fun HomeScreen(
         }
         out
     }
-    val topArt = quickItems.firstOrNull()?.artworkUrl ?: shelves.firstOrNull()?.songs?.firstOrNull()?.artworkUrl
+    val topArt = quickItems.firstOrNull()?.artworkUrl
+        ?: shelves.firstOrNull { it.songs.isNotEmpty() }?.songs?.firstOrNull()?.artworkUrl
     val topTint = rememberDominantColor(topArt, fallback = Color(0xFF1F3B2B))
 
     Box(Modifier.fillMaxSize().background(SpotifyTokens.Bg)) {
+        // Authentic multi-stop ambient color wash at top of Home
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(260.dp)
+                .height(290.dp)
                 .background(
                     Brush.verticalGradient(
-                        0f to topTint.copy(alpha = 0.58f),
-                        0.45f to topTint.copy(alpha = 0.16f),
+                        0f to topTint.copy(alpha = 0.68f),
+                        0.42f to topTint.copy(alpha = 0.22f),
+                        0.85f to topTint.copy(alpha = 0.04f),
                         1f to Color.Transparent,
                     ),
                 ),
@@ -102,8 +118,8 @@ fun HomeScreen(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomPadding + 20.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
+                contentPadding = PaddingValues(bottom = bottomPadding + 22.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 item(key = "header") {
                     Row(
@@ -114,7 +130,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spacer(Modifier.width(SpotifyTokens.Gutter))
-                        AppAvatar(size = 32.dp, onClick = onAvatarClick)
+                        AppAvatar(size = 33.dp, onClick = onAvatarClick)
                         Spacer(Modifier.width(10.dp))
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -125,15 +141,16 @@ fun HomeScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(SpotifyTokens.PillShape)
-                                        .background(if (selected) SpotifyTokens.Green else SpotifyTokens.Card)
+                                        .background(if (selected) SpotifyTokens.Green else SpotifyTokens.Card.copy(alpha = 0.92f))
+                                        .pressScale(0.94f)
                                         .clickable { onChipSelect(chip) }
-                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                        .padding(horizontal = 15.dp, vertical = 7.5.dp),
                                 ) {
                                     Text(
                                         text = chip,
                                         color = if (selected) Color.Black else Color.White,
                                         fontSize = 13.sp,
-                                        fontWeight = FontWeight.W600,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                 }
                             }
@@ -154,9 +171,10 @@ fun HomeScreen(
                                         Row(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(56.dp)
-                                                .clip(SpotifyTokens.CardShape)
-                                                .background(SpotifyTokens.Card.copy(alpha = 0.88f))
+                                                .height(58.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(SpotifyTokens.Card.copy(alpha = 0.90f))
+                                                .pressScale(0.96f)
                                                 .combinedClickable(
                                                     onClick = {
                                                         val idx = quickItems.indexOf(song).coerceAtLeast(0)
@@ -166,12 +184,12 @@ fun HomeScreen(
                                                 ),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            SpotifyArtwork(song.artworkUrl, cornerRadius = 4.dp, modifier = Modifier.size(56.dp))
+                                            SpotifyArtwork(song.artworkUrl, cornerRadius = 4.dp, modifier = Modifier.size(58.dp))
                                             Text(
                                                 text = song.title,
                                                 color = if (isCur) SpotifyTokens.Green else Color.White,
                                                 fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.W700,
+                                                fontWeight = FontWeight.Bold,
                                                 maxLines = 2,
                                                 lineHeight = 15.sp,
                                                 overflow = TextOverflow.Ellipsis,
@@ -190,14 +208,7 @@ fun HomeScreen(
                 }
 
                 if (isLoading && shelves.isEmpty()) {
-                    item {
-                        Box(Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                CircularProgressIndicator(color = SpotifyTokens.Green)
-                                Text("Loading live music from YouTube Music…", color = SpotifyTokens.TextSecondary, fontSize = 13.sp)
-                            }
-                        }
-                    }
+                    item { ShimmerHomeFeed() }
                 } else if (error != null && shelves.isEmpty()) {
                     item {
                         Column(
@@ -205,12 +216,12 @@ fun HomeScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(error, color = SpotifyTokens.TextSecondary, fontSize = 14.sp)
+                            Text(error, color = SpotifyTokens.TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
                             Button(
                                 onClick = onRefresh,
                                 colors = ButtonDefaults.buttonColors(containerColor = SpotifyTokens.Green, contentColor = Color.Black),
                                 shape = SpotifyTokens.PillShape,
-                            ) { Text("Retry", fontWeight = FontWeight.W700) }
+                            ) { Text("Retry", fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
@@ -220,49 +231,112 @@ fun HomeScreen(
                         Text(
                             text = shelf.title,
                             color = Color.White,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.W700,
-                            letterSpacing = (-0.3).sp,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.4).sp,
                             modifier = Modifier.padding(horizontal = SpotifyTokens.Gutter),
                         )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(shelf.songs, key = { "${shelf.title}_${it.id}" }) { song ->
-                                val isCur = currentSong?.id == song.id
-                                Column(
-                                    modifier = Modifier
-                                        .width(150.dp)
-                                        .combinedClickable(
-                                            onClick = {
-                                                val idx = shelf.songs.indexOf(song).coerceAtLeast(0)
-                                                onSongClick(shelf.songs, idx, shelf.title)
-                                            },
-                                            onLongClick = { onSongMenu(song) },
-                                        ),
-                                ) {
-                                    SpotifyArtwork(
-                                        url = song.artworkUrl,
-                                        cornerRadius = 6.dp,
-                                        modifier = Modifier.size(150.dp),
-                                    )
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(
-                                        text = song.title,
-                                        color = if (isCur) SpotifyTokens.Green else Color.White,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.W600,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = song.artist,
-                                        color = SpotifyTokens.TextSecondary,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                        when (shelf.style) {
+                            ShelfStyle.ARTISTS -> LazyRow(
+                                contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                items(shelf.collections, key = { "${shelf.title}_${it.id}" }) { artist ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(138.dp)
+                                            .pressScale(0.95f)
+                                            .clickable { onCollectionClick(artist) },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        SpotifyArtwork(
+                                            url = artist.artworkUrl,
+                                            cornerRadius = 999.dp,
+                                            modifier = Modifier.size(138.dp),
+                                        )
+                                        Spacer(Modifier.height(9.dp))
+                                        Text(
+                                            text = artist.title,
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                            }
+                            ShelfStyle.COLLECTIONS -> LazyRow(
+                                contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
+                                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                            ) {
+                                items(shelf.collections.size, key = { "${shelf.title}_${shelf.collections[it].id}_$it" }) { idx ->
+                                    val col = shelf.collections[idx]
+                                    val stripe = MixStripeColors[idx % MixStripeColors.size]
+                                    Column(
+                                        modifier = Modifier
+                                            .width(154.dp)
+                                            .pressScale(0.95f)
+                                            .clickable { onCollectionClick(col) },
+                                    ) {
+                                        Box(Modifier.size(154.dp).clip(RoundedCornerShape(6.dp))) {
+                                            SpotifyArtwork(col.artworkUrl, cornerRadius = 6.dp, modifier = Modifier.fillMaxSize())
+                                            // Signature Spotify editorial mix accent bar along bottom edge
+                                            Box(
+                                                Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .fillMaxWidth()
+                                                    .height(5.dp)
+                                                    .background(stripe),
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(col.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(col.subtitle, color = SpotifyTokens.TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                                    }
+                                }
+                            }
+                            ShelfStyle.SONGS -> LazyRow(
+                                contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
+                                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                            ) {
+                                items(shelf.songs, key = { "${shelf.title}_${it.id}" }) { song ->
+                                    val isCur = currentSong?.id == song.id
+                                    Column(
+                                        modifier = Modifier
+                                            .width(152.dp)
+                                            .pressScale(0.95f)
+                                            .combinedClickable(
+                                                onClick = {
+                                                    val idx = shelf.songs.indexOf(song).coerceAtLeast(0)
+                                                    onSongClick(shelf.songs, idx, shelf.title)
+                                                },
+                                                onLongClick = { onSongMenu(song) },
+                                            ),
+                                    ) {
+                                        SpotifyArtwork(
+                                            url = song.artworkUrl,
+                                            cornerRadius = 6.dp,
+                                            modifier = Modifier.size(152.dp),
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = song.title,
+                                            color = if (isCur) SpotifyTokens.Green else Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = song.artist,
+                                            color = SpotifyTokens.TextSecondary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }

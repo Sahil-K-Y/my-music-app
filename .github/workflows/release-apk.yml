@@ -37,11 +37,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.0.0 >/dev/null 2>&1; then
-            gh release upload v1.0.0 release-assets/*.apk --clobber
+          if gh release view v2.0.0 >/dev/null 2>&1; then
+            gh release upload v2.0.0 release-assets/*.apk --clobber
           else
-            gh release create v1.0.0 release-assets/*.apk \
+            gh release create v2.0.0 release-assets/*.apk \
               --target main \
-              --title "Spotify v1.0.0" \
-              --notes "100% from-scratch standalone Android Music Player (Kotlin + Jetpack Compose + Media3 + NewPipeExtractor + LRCLIB). Download \`Spotify-arm64-v8a.apk\` to install."
+              --title "Spotify v2.0.0" \
+              --notes "Full Spotify-grade overhaul (100% standalone, zero BitChord): Figtree typography, custom-generated Browse All cover art, full Artist page, Daily Mix cards, 150MB ExoPlayer stream cache, Loudness Enhancer, Playback Speed, thin Spotify scrubber, live swipe tracking + double-tap heart burst, About the artist card, shareable fullscreen synced lyrics, shimmer skeletons, and JSON library backup."
           fi

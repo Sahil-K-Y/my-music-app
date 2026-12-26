@@ -13,8 +13,10 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.ankush.spotify.SpotifyApp
+import com.ankush.spotify.model.ArtistPageData
 import com.ankush.spotify.model.AudioQuality
 import com.ankush.spotify.model.BrowseItem
+import com.ankush.spotify.model.BrowseType
 import com.ankush.spotify.model.DetailTarget
 import com.ankush.spotify.model.EqPreset
 import com.ankush.spotify.model.HomeShelf
@@ -36,6 +38,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -59,6 +64,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _detailSongs = MutableStateFlow<List<Song>>(emptyList())
     val detailSongs: StateFlow<List<Song>> = _detailSongs.asStateFlow()
+
+    private val _artistPage = MutableStateFlow<ArtistPageData?>(null)
+    val artistPage: StateFlow<ArtistPageData?> = _artistPage.asStateFlow()
 
     private val _detailLoading = MutableStateFlow(false)
     val detailLoading: StateFlow<Boolean> = _detailLoading.asStateFlow()
@@ -124,6 +132,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _currentSong = MutableStateFlow<Song?>(null)
     val currentSong: StateFlow<Song?> = _currentSong.asStateFlow()
 
+    private val _currentArtistCard = MutableStateFlow<BrowseItem?>(null)
+    val currentArtistCard: StateFlow<BrowseItem?> = _currentArtistCard.asStateFlow()
+
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
@@ -168,6 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var suggestionJob: Job? = null
     private var lyricsJob: Job? = null
+    private var artistLookupJob: Job? = null
     private var autoplayJob: Job? = null
     private val homeCache = mutableMapOf<String, List<HomeShelf>>()
 
@@ -211,7 +223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    val song = mediaItem?.let { item -> songFromMediaItem(item) }
+                    val song = mediaItem?.let { songFromMediaItem(it) }
                     _currentSong.value = song
                     _positionMs.value = 0L
                     _durationMs.value = (c.duration.takeIf { it > 0 } ?: song?.durationMs ?: 0L)
@@ -235,7 +247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    showNotice("Could not play track — trying next")
+                    showNotice("Could not play track — skipping")
                     if (c.hasNextMediaItem()) {
                         c.seekToNextMediaItem()
                         c.prepare()
@@ -262,6 +274,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _durationMs.value = c.duration.takeIf { it > 0 } ?: s.durationMs
             _positionMs.value = c.currentPosition.coerceAtLeast(0L)
             fetchLyrics(s)
+            lookupArtistPreview(s)
         }
         syncQueue(c)
     }
@@ -278,7 +291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun startTicker() {
         viewModelScope.launch {
             while (true) {
-                delay(400L)
+                delay(280L)
                 val c = controller
                 if (c != null) {
                     _positionMs.value = c.currentPosition.coerceAtLeast(0L)
@@ -307,10 +320,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun onTrackStarted(song: Song) {
         viewModelScope.launch(Dispatchers.IO) {
             db.recordPlay(song)
-            val h = db.getHistory()
-            _history.value = h
+            _history.value = db.getHistory()
         }
         fetchLyrics(song)
+        lookupArtistPreview(song)
+    }
+
+    private fun lookupArtistPreview(song: Song) {
+        artistLookupJob?.cancel()
+        _currentArtistCard.value = null
+        if (song.isLocal || song.artist.isBlank()) return
+        artistLookupJob = viewModelScope.launch {
+            _currentArtistCard.value = runCatching { engine.findArtistByName(song.artist) }.getOrNull()
+        }
     }
 
     private fun fetchLyrics(song: Song) {
@@ -340,15 +362,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Navigation Actions ----
+    // ---- Navigation ----
     fun selectTab(tab: RootTab) {
         _detailStack.value = emptyList()
+        _artistPage.value = null
         _selectedTab.value = tab
     }
 
     fun openDetail(target: DetailTarget) {
+        _showPlayer.value = false
         _detailStack.value = _detailStack.value + target
-        loadDetailSongs(target)
+        loadDetailContent(target)
+    }
+
+    fun openArtistByName(name: String) {
+        val cached = _currentArtistCard.value
+        if (cached != null && cached.title.contains(name.split(",", "&").first().trim(), true)) {
+            openDetail(DetailTarget.RemoteCollection(cached))
+            return
+        }
+        viewModelScope.launch {
+            showNotice("Opening $name…")
+            val found = engine.findArtistByName(name)
+            if (found != null) {
+                openDetail(DetailTarget.RemoteCollection(found))
+            } else {
+                _showPlayer.value = false
+                selectTab(RootTab.SEARCH)
+                submitSearch(name)
+            }
+        }
     }
 
     fun popDetail(): Boolean {
@@ -356,7 +399,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (stack.isEmpty()) return false
         val newStack = stack.dropLast(1)
         _detailStack.value = newStack
-        newStack.lastOrNull()?.let(::loadDetailSongs)
+        _artistPage.value = null
+        newStack.lastOrNull()?.let(::loadDetailContent)
         return true
     }
 
@@ -364,28 +408,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _showPlayer.value = visible
     }
 
-    private fun loadDetailSongs(target: DetailTarget) {
+    private fun loadDetailContent(target: DetailTarget) {
         viewModelScope.launch {
             _detailLoading.value = true
-            val list = withContext(Dispatchers.IO) {
-                when (target) {
-                    DetailTarget.LikedSongs -> db.getLikedSongs()
-                    DetailTarget.Downloads -> db.getDownloads().map { it.first }
-                    DetailTarget.LocalFiles -> app.localScanner.scanAudioFiles()
-                    DetailTarget.History -> db.getHistory(100)
-                    is DetailTarget.UserPlaylist -> db.getPlaylistSongs(target.playlistId, target.name)
-                    is DetailTarget.RemoteCollection -> engine.loadCollectionSongs(target.item)
+            _artistPage.value = null
+            if (target is DetailTarget.RemoteCollection && target.item.type == BrowseType.ARTIST) {
+                val data = withContext(Dispatchers.IO) { engine.loadArtistPage(target.item) }
+                _artistPage.value = data
+                _detailSongs.value = data.topSongs
+            } else {
+                val list = withContext(Dispatchers.IO) {
+                    when (target) {
+                        DetailTarget.LikedSongs -> db.getLikedSongs()
+                        DetailTarget.Downloads -> db.getDownloads().map { it.first }
+                        DetailTarget.LocalFiles -> app.localScanner.scanAudioFiles()
+                        DetailTarget.History -> db.getHistory(100)
+                        is DetailTarget.UserPlaylist -> db.getPlaylistSongs(target.playlistId, target.name)
+                        is DetailTarget.RemoteCollection -> engine.loadCollectionSongs(target.item)
+                    }
                 }
+                if (target == DetailTarget.LocalFiles) _localSongs.value = list
+                _detailSongs.value = list
             }
-            if (target == DetailTarget.LocalFiles) {
-                _localSongs.value = list
-            }
-            _detailSongs.value = list
             _detailLoading.value = false
         }
     }
 
-    // ---- Home Actions ----
+    // ---- Home ----
     fun loadHome(chip: String = _homeChip.value, force: Boolean = false) {
         _homeChip.value = chip
         if (!force && homeCache.containsKey(chip)) {
@@ -400,18 +449,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { shelves ->
                     homeCache[chip] = shelves
                     _homeShelves.value = shelves
-                    if (shelves.isEmpty()) {
-                        _homeError.value = "No songs loaded — check internet connection and retry"
-                    }
+                    if (shelves.isEmpty()) _homeError.value = "No songs loaded — check internet connection"
                 }
-                .onFailure {
-                    _homeError.value = "Could not load YouTube Music feed"
-                }
+                .onFailure { _homeError.value = "Could not load YouTube Music feed" }
             _homeLoading.value = false
         }
     }
 
-    // ---- Search Actions ----
+    // ---- Search ----
     fun onSearchQueryChange(newQuery: String) {
         _searchQuery.value = newQuery
         suggestionJob?.cancel()
@@ -421,16 +466,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         suggestionJob = viewModelScope.launch {
-            delay(260L)
+            delay(250L)
             _searchSuggestions.value = engine.getSuggestions(newQuery)
         }
     }
 
     fun setSearchFilter(filter: SearchFilter) {
         _searchFilter.value = filter
-        if (_searchQuery.value.isNotBlank()) {
-            submitSearch(_searchQuery.value)
-        }
+        if (_searchQuery.value.isNotBlank()) submitSearch(_searchQuery.value)
     }
 
     fun submitSearch(query: String = _searchQuery.value) {
@@ -442,8 +485,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _searchLoading.value = true
             withContext(Dispatchers.IO) { db.addRecentSearch(q) }
             _recentSearches.value = withContext(Dispatchers.IO) { db.getRecentSearches() }
-            val res = runCatching { engine.search(q, _searchFilter.value) }.getOrDefault(emptyList())
-            _searchResults.value = res
+            _searchResults.value = runCatching { engine.search(q, _searchFilter.value) }.getOrDefault(emptyList())
             _searchLoading.value = false
         }
     }
@@ -462,7 +504,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Library Actions ----
+    // ---- Library ----
     fun refreshLibraryState() {
         viewModelScope.launch(Dispatchers.IO) {
             downloads.refreshDownloadedIds()
@@ -480,9 +522,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val songs = app.localScanner.scanAudioFiles()
             _localSongs.value = songs
-            if (_detailStack.value.lastOrNull() == DetailTarget.LocalFiles) {
-                _detailSongs.value = songs
-            }
+            if (_detailStack.value.lastOrNull() == DetailTarget.LocalFiles) _detailSongs.value = songs
             showNotice("Found ${songs.size} local audio files")
         }
     }
@@ -492,9 +532,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val liked = db.toggleLike(song)
             _likedSongs.value = db.getLikedSongs()
             _likedIds.value = db.getLikedIds()
-            if (_detailStack.value.lastOrNull() == DetailTarget.LikedSongs) {
-                _detailSongs.value = _likedSongs.value
-            }
+            if (_detailStack.value.lastOrNull() == DetailTarget.LikedSongs) _detailSongs.value = _likedSongs.value
             showNotice(if (liked) "Added to Liked Songs" else "Removed from Liked Songs")
         }
     }
@@ -520,9 +558,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.deletePlaylist(playlistId)
             _playlists.value = db.getPlaylists()
-            if ((_detailStack.value.lastOrNull() as? DetailTarget.UserPlaylist)?.playlistId == playlistId) {
-                popDetail()
-            }
+            if ((_detailStack.value.lastOrNull() as? DetailTarget.UserPlaylist)?.playlistId == playlistId) popDetail()
             showNotice("Playlist deleted")
         }
     }
@@ -536,17 +572,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _detailSongs.value = db.getPlaylistSongs(playlistId, cur.name)
             }
             showNotice("Added to playlist")
-        }
-    }
-
-    fun removeSongFromPlaylist(playlistId: Long, songId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.removeSongFromPlaylist(playlistId, songId)
-            _playlists.value = db.getPlaylists()
-            val cur = _detailStack.value.lastOrNull()
-            if (cur is DetailTarget.UserPlaylist && cur.playlistId == playlistId) {
-                _detailSongs.value = db.getPlaylistSongs(playlistId, cur.name)
-            }
         }
     }
 
@@ -573,13 +598,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearStreamCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = File(app.cacheDir, "audio_stream_cache")
+            runCatching { dir.deleteRecursively() }
+            showNotice("Cleared streaming cache")
+        }
+    }
+
+    fun exportLibraryBackup(): String {
+        val root = JSONObject()
+        val likedArr = JSONArray()
+        _likedSongs.value.forEach { s ->
+            likedArr.put(
+                JSONObject().put("id", s.id).put("title", s.title).put("artist", s.artist).put("art", s.artworkUrl),
+            )
+        }
+        val plArr = JSONArray()
+        _playlists.value.forEach { p ->
+            val obj = JSONObject().put("name", p.name)
+            val sArr = JSONArray()
+            db.getPlaylistSongs(p.id, p.name).forEach { s ->
+                sArr.put(JSONObject().put("id", s.id).put("title", s.title).put("artist", s.artist))
+            }
+            obj.put("songs", sArr)
+            plArr.put(obj)
+        }
+        root.put("liked", likedArr).put("playlists", plArr)
+        return root.toString(2)
+    }
+
     fun clearHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             db.clearHistory()
             _history.value = emptyList()
-            if (_detailStack.value.lastOrNull() == DetailTarget.History) {
-                _detailSongs.value = emptyList()
-            }
+            if (_detailStack.value.lastOrNull() == DetailTarget.History) _detailSongs.value = emptyList()
             showNotice("Listening history cleared")
         }
     }
@@ -589,7 +642,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return "%.1f MB".format(bytes / (1024.0 * 1024.0))
     }
 
-    // ---- Playback Controls ----
+    fun streamCacheMb(): String {
+        val dir = File(app.cacheDir, "audio_stream_cache")
+        val bytes = if (dir.exists()) dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
+        return "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    }
+
+    // ---- Playback ----
     fun playQueue(songs: List<Song>, startIndex: Int = 0, sourceLabel: String? = null) {
         if (songs.isEmpty()) return
         val normalized = if (sourceLabel != null) songs.map { it.copy(sourceLabel = sourceLabel) } else songs
@@ -647,25 +706,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previous() {
         controller?.let {
-            if (it.currentPosition > 3000L || !it.hasPreviousMediaItem()) {
-                it.seekTo(0L)
-            } else {
-                it.seekToPreviousMediaItem()
-            }
+            if (it.currentPosition > 3000L || !it.hasPreviousMediaItem()) it.seekTo(0L) else it.seekToPreviousMediaItem()
         }
     }
 
     fun seekToFraction(fraction: Float) {
         val c = controller ?: return
         val dur = c.duration
-        if (dur > 0L) {
-            c.seekTo((fraction.coerceIn(0f, 1f) * dur).toLong())
-        }
+        if (dur > 0L) c.seekTo((fraction.coerceIn(0f, 1f) * dur).toLong())
     }
 
     fun seekToMs(ms: Long) {
-        val c = controller ?: return
-        c.seekTo(ms.coerceAtLeast(0L))
+        controller?.seekTo(ms.coerceAtLeast(0L))
     }
 
     fun toggleShuffle() {
@@ -682,6 +734,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setPlaybackSpeed(speed: Float) {
+        settings.setPlaybackSpeed(speed)
+        controller?.setPlaybackSpeed(speed)
+        showNotice("Speed: ${"%.2f".format(speed).trimEnd('0').trimEnd('.')}x")
+    }
+
     fun jumpToQueueIndex(index: Int) {
         val c = controller ?: return
         if (index in 0 until c.mediaItemCount) {
@@ -693,14 +751,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearUpcomingQueue() {
         val c = controller ?: return
         val cur = c.currentMediaItemIndex
-        if (cur + 1 < c.mediaItemCount) {
-            c.removeMediaItems(cur + 1, c.mediaItemCount)
-        }
+        if (cur + 1 < c.mediaItemCount) c.removeMediaItems(cur + 1, c.mediaItemCount)
         syncQueue(c)
         showNotice("Cleared upcoming queue")
     }
 
-    // ---- Sleep Timer ----
     fun setSleepTimer(option: SleepTimerOption) {
         if (option == SleepTimerOption.OFF) {
             _sleepEndMs.value = null
@@ -708,32 +763,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showNotice("Sleep timer off")
         } else {
             _sleepEndMs.value = System.currentTimeMillis() + option.minutes * 60_000L
-            showNotice("Sleep timer set for ${option.label}")
+            showNotice("Sleep timer: ${option.label}")
         }
     }
 
-    // ---- Settings / EQ ----
     fun setAudioQuality(q: AudioQuality) {
         settings.setAudioQuality(q)
         showNotice("Quality: ${q.label}")
     }
 
-    fun setAutoplay(enabled: Boolean) {
-        settings.setAutoplay(enabled)
-    }
-
+    fun setAutoplay(enabled: Boolean) = settings.setAutoplay(enabled)
     fun setEqEnabled(enabled: Boolean) = equalizer.setEnabled(enabled)
     fun setEqPreset(preset: EqPreset) = equalizer.applyPreset(preset)
     fun setEqBand(index: Int, levelMb: Int) = equalizer.setBandLevel(index, levelMb)
     fun setBassBoost(strength: Int) = equalizer.setBassBoost(strength)
+    fun setLoudnessBoost(gainMb: Int) = equalizer.setLoudnessGain(gainMb)
 
-    fun showNotice(message: String) {
-        _notice.value = message
-    }
-
-    fun clearNotice() {
-        _notice.value = null
-    }
+    fun showNotice(message: String) { _notice.value = message }
+    fun clearNotice() { _notice.value = null }
 
     private fun toMediaItem(song: Song): MediaItem {
         val uri = when {
