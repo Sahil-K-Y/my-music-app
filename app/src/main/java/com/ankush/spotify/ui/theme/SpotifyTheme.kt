@@ -41,11 +41,12 @@ val FigtreeFamily = FontFamily(
 )
 
 object SpotifyTokens {
-    val Bg = Color(0xFF121212)
-    val Elevated = Color(0xFF181818)
-    val Sheet = Color(0xFF1F1F1F)
-    val Card = Color(0xFF282828)
-    val CardActive = Color(0xFF333333)
+    // True AMOLED pure black base for Super AMOLED displays
+    val Bg = Color(0xFF000000)
+    val Elevated = Color(0xFF0E0E0E)
+    val Sheet = Color(0xFF161616)
+    val Card = Color(0xFF202020)
+    val CardActive = Color(0xFF2C2C2C)
     val Green = Color(0xFF1ED760)
     val GreenDeep = Color(0xFF1DB954)
     val TextPrimary = Color.White

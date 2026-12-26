@@ -380,11 +380,23 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
             onOpenSettings = { vm.selectTab(RootTab.SETTINGS) },
         )
 
-        // Fullscreen Scrollable Now Playing Sheet
+        // Fullscreen Scrollable Now Playing Sheet (solid opaque slide-up, zero bleed-through)
         AnimatedVisibility(
             visible = showPlayer && currentSong != null,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = slideInVertically(
+                animationSpec = androidx.compose.animation.core.tween(
+                    durationMillis = 280,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                ),
+                initialOffsetY = { it },
+            ),
+            exit = slideOutVertically(
+                animationSpec = androidx.compose.animation.core.tween(
+                    durationMillis = 240,
+                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                ),
+                targetOffsetY = { it },
+            ),
         ) {
             currentSong?.let { song ->
                 NowPlayingScreen(

@@ -207,12 +207,16 @@ fun NowPlayingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                detectTapGestures { }
+            }
             .background(
                 Brush.verticalGradient(
-                    0f to dominant.copy(alpha = 0.96f),
-                    0.44f to dominant.copy(alpha = 0.42f),
-                    0.76f to SpotifyTokens.Bg,
-                    1f to SpotifyTokens.Bg,
+                    0f to dominant.copy(alpha = 0.92f),
+                    0.38f to dominant.copy(alpha = 0.46f),
+                    0.72f to Color(0xFF0A0A0A),
+                    1f to Color.Black,
                 ),
             ),
     ) {
