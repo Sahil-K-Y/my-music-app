@@ -122,6 +122,7 @@ import com.ankush.spotify.ui.components.pressScale
 import com.ankush.spotify.ui.theme.SpotifyTokens
 import com.ankush.spotify.ui.theme.formatTime
 import com.ankush.spotify.ui.theme.rememberDominantColor
+import com.ankush.spotify.ui.theme.vibrantLyricsTint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -172,20 +173,15 @@ fun NowPlayingScreen(
     val dominantTarget = rememberDominantColor(song.artworkUrl, fallback = Color(0xFF282828))
     val dominant by animateColorAsState(
         targetValue = dominantTarget,
-        animationSpec = tween(550),
+        animationSpec = tween(600),
         label = "npDominant",
     )
     val lyricsCardTarget = remember(dominantTarget) {
-        Color(
-            red = (dominantTarget.red * 0.94f).coerceIn(0.20f, 0.74f),
-            green = (dominantTarget.green * 0.94f).coerceIn(0.20f, 0.74f),
-            blue = (dominantTarget.blue * 0.94f).coerceIn(0.20f, 0.74f),
-            alpha = 1f,
-        )
+        vibrantLyricsTint(dominantTarget)
     }
     val lyricsCardColor by animateColorAsState(
         targetValue = lyricsCardTarget,
-        animationSpec = tween(550),
+        animationSpec = tween(600),
         label = "npLyricsBg",
     )
     val artScale by animateFloatAsState(
@@ -194,8 +190,8 @@ fun NowPlayingScreen(
         label = "artBreath",
     )
     val glowAlpha by animateFloatAsState(
-        targetValue = if (isPlaying) 0.40f else 0.14f,
-        animationSpec = tween(480),
+        targetValue = if (isPlaying) 0.46f else 0.16f,
+        animationSpec = tween(520),
         label = "artGlow",
     )
 
@@ -261,9 +257,9 @@ fun NowPlayingScreen(
             }
             .background(
                 Brush.verticalGradient(
-                    0f to dominant.copy(alpha = 0.90f),
-                    0.36f to dominant.copy(alpha = 0.44f),
-                    0.70f to Color(0xFF070707),
+                    0f to dominant.copy(alpha = 0.96f),
+                    0.34f to dominant.copy(alpha = 0.54f),
+                    0.68f to Color(0xFF0A0A0A),
                     1f to Color.Black,
                 ),
             ),
@@ -358,7 +354,7 @@ fun NowPlayingScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Large square album art w/ ambient glow, breathing scale, drag tracking & double-tap always-like
+            // Large square album art w/ ambient glow, breathing scale, crossfade switch, drag tracking & double-tap always-like
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -367,59 +363,68 @@ fun NowPlayingScreen(
             ) {
                 Box(
                     Modifier
-                        .fillMaxSize(0.94f)
+                        .fillMaxSize(0.98f)
                         .graphicsLayer {
-                            scaleX = artScale * 1.12f
-                            scaleY = artScale * 1.12f
+                            scaleX = artScale * 1.15f
+                            scaleY = artScale * 1.15f
                             alpha = glowAlpha
                         }
                         .background(
                             Brush.radialGradient(
-                                listOf(dominant.copy(alpha = 0.85f), Color.Transparent),
+                                listOf(dominant.copy(alpha = 0.92f), Color.Transparent),
                             ),
                         ),
                 )
-                SpotifyArtwork(
-                    url = song.artworkUrl,
-                    cornerRadius = 10.dp,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = artScale
-                            scaleY = artScale
-                            translationX = swipeOffset.value
-                            rotationZ = swipeOffset.value / 70f
-                            alpha = 1f - (abs(swipeOffset.value) / (size.width * 2.1f)).coerceIn(0f, 0.45f)
-                        }
-                        .shadow(24.dp, RoundedCornerShape(10.dp))
-                        .pointerInput(song.id) {
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onEnsureLiked()
-                                    showHeartPop = true
-                                },
-                            )
-                        }
-                        .pointerInput(song.id) {
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    if (abs(swipeOffset.value) > size.width / 4f) {
+                AnimatedContent(
+                    targetState = song.artworkUrl,
+                    transitionSpec = {
+                        (fadeIn(tween(260)) + scaleIn(tween(280), initialScale = 0.94f)) togetherWith
+                            (fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 1.03f))
+                    },
+                    label = "artSwap",
+                ) { artUrl ->
+                    SpotifyArtwork(
+                        url = artUrl,
+                        cornerRadius = 10.dp,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = artScale
+                                scaleY = artScale
+                                translationX = swipeOffset.value
+                                rotationZ = swipeOffset.value / 70f
+                                alpha = 1f - (abs(swipeOffset.value) / (size.width * 2.1f)).coerceIn(0f, 0.45f)
+                            }
+                            .shadow(26.dp, RoundedCornerShape(10.dp))
+                            .pointerInput(song.id) {
+                                detectTapGestures(
+                                    onDoubleTap = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (swipeOffset.value < 0f) onNext() else onPrevious()
-                                    }
-                                    scope.launch { swipeOffset.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
-                                },
-                                onDragCancel = {
-                                    scope.launch { swipeOffset.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
-                                },
-                                onHorizontalDrag = { change, delta ->
-                                    change.consume()
-                                    scope.launch { swipeOffset.snapTo(swipeOffset.value + delta) }
-                                },
-                            )
-                        },
-                )
+                                        onEnsureLiked()
+                                        showHeartPop = true
+                                    },
+                                )
+                            }
+                            .pointerInput(song.id) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        if (abs(swipeOffset.value) > size.width / 4f) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (swipeOffset.value < 0f) onNext() else onPrevious()
+                                        }
+                                        scope.launch { swipeOffset.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
+                                    },
+                                    onDragCancel = {
+                                        scope.launch { swipeOffset.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
+                                    },
+                                    onHorizontalDrag = { change, delta ->
+                                        change.consume()
+                                        scope.launch { swipeOffset.snapTo(swipeOffset.value + delta) }
+                                    },
+                                )
+                            },
+                    )
+                }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showHeartPop,
                     enter = scaleIn(spring(Spring.DampingRatioMediumBouncy)) + fadeIn(tween(120)),

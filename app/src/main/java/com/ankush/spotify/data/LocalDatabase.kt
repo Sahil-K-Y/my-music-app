@@ -172,6 +172,21 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
         }
     }
 
+    fun upsertLikedSong(song: Song, likedAtMs: Long = System.currentTimeMillis()) {
+        val cv = ContentValues().apply {
+            put("id", song.id)
+            put("title", song.title)
+            put("artist", song.artist)
+            put("album", song.album)
+            put("artwork_url", song.artworkUrl)
+            put("duration_ms", song.durationMs)
+            put("local_uri", song.localUri)
+            put("is_local", if (song.isLocal) 1 else 0)
+            put("liked_at", likedAtMs)
+        }
+        writableDatabase.insertWithOnConflict("liked_songs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
     // ---- Playlists ----
     fun getPlaylists(): List<Playlist> {
         val list = mutableListOf<Playlist>()
@@ -421,6 +436,19 @@ class LocalDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
             db.insertWithOnConflict("saved_collections", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             true
         }
+    }
+
+    fun upsertSavedCollection(item: BrowseItem, savedAtMs: Long = System.currentTimeMillis()) {
+        val cv = ContentValues().apply {
+            put("id", item.id)
+            put("title", item.title)
+            put("subtitle", item.subtitle)
+            put("artwork_url", item.artworkUrl)
+            put("type", item.type.name)
+            put("url", item.url)
+            put("saved_at", savedAtMs)
+        }
+        writableDatabase.insertWithOnConflict("saved_collections", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     fun getSavedCollections(): List<BrowseItem> {

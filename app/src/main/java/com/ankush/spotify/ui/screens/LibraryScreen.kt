@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ankush.spotify.data.YtAccountState
 import com.ankush.spotify.model.BrowseItem
 import com.ankush.spotify.model.BrowseType
 import com.ankush.spotify.model.DetailTarget
@@ -96,8 +97,12 @@ fun LibraryScreen(
     historyCount: Int,
     playlists: List<Playlist>,
     savedCollections: List<BrowseItem>,
+    ytAccountState: YtAccountState,
+    ytSyncing: Boolean,
     bottomPadding: Dp,
     onAvatarClick: () -> Unit,
+    onOpenYtLogin: () -> Unit,
+    onSyncYt: () -> Unit,
     onOpenLinkDialog: () -> Unit,
     onSearchClick: () -> Unit,
     onCreatePlaylist: () -> Unit,
@@ -258,6 +263,69 @@ fun LibraryScreen(
                     Text(chip, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
+        }
+
+        // Sleek YouTube Music account connect / sync bar
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = SpotifyTokens.Gutter, end = SpotifyTokens.Gutter, top = 10.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (ytAccountState.isSignedIn) Color(0xFF0E1D13) else Color(0xFF161616))
+                .border(
+                    0.6.dp,
+                    if (ytAccountState.isSignedIn) SpotifyTokens.Green.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.08f),
+                    RoundedCornerShape(8.dp),
+                )
+                .pressScale(0.98f)
+                .clickable {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    if (ytAccountState.isSignedIn) {
+                        if (!ytSyncing) onSyncYt()
+                    } else {
+                        onOpenYtLogin()
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (ytAccountState.isSignedIn) {
+                        ytAccountState.displayName
+                    } else {
+                        "Connect YouTube Music account"
+                    },
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    if (ytAccountState.isSignedIn) {
+                        if (ytSyncing) "Syncing likes & playlists…"
+                        else "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} playlists • tap to sync"
+                    } else {
+                        "Sync your Likes, Playlists & live Likes locally"
+                    },
+                    color = if (ytAccountState.isSignedIn) SpotifyTokens.Green.copy(alpha = 0.85f) else SpotifyTokens.TextSecondary,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                if (ytAccountState.isSignedIn) {
+                    if (ytSyncing) "…" else "Sync"
+                } else {
+                    "Sign in"
+                },
+                color = SpotifyTokens.Green,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 10.dp),
+            )
         }
 
         Row(

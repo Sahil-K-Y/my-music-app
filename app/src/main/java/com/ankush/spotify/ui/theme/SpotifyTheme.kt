@@ -41,17 +41,17 @@ val FigtreeFamily = FontFamily(
 )
 
 object SpotifyTokens {
-    // True AMOLED pure black base for Super AMOLED displays
+    // True AMOLED pure black base with authentic Spotify charcoal surface steps
     val Bg = Color(0xFF000000)
-    val Elevated = Color(0xFF0E0E0E)
-    val Sheet = Color(0xFF161616)
-    val Card = Color(0xFF202020)
-    val CardActive = Color(0xFF2C2C2C)
+    val Elevated = Color(0xFF121212)
+    val Sheet = Color(0xFF181818)
+    val Card = Color(0xFF242424)
+    val CardActive = Color(0xFF2E2E2E)
     val Green = Color(0xFF1ED760)
     val GreenDeep = Color(0xFF1DB954)
     val TextPrimary = Color.White
     val TextSecondary = Color(0xFFB3B3B3)
-    val TextMuted = Color(0xFF7A7A7A)
+    val TextMuted = Color(0xFF7F7F7F)
     val Divider = Color.White.copy(alpha = 0.08f)
     val Error = Color(0xFFF3727F)
     val Gutter = 16.dp
@@ -142,7 +142,7 @@ fun rememberDominantColor(
                     .allowHardware(false)
                     .build()
                 val res = loader.execute(req) as? SuccessResult ?: return@runCatching null
-                sampleMutedColor(res.image.toBitmap())
+                sampleRichColor(res.image.toBitmap())
             }.getOrNull()
         }
         if (extracted != null) {
@@ -153,21 +153,24 @@ fun rememberDominantColor(
     return color
 }
 
-private fun sampleMutedColor(bitmap: Bitmap): Color {
-    val scaled = Bitmap.createScaledBitmap(bitmap, 8, 8, true)
+private fun sampleRichColor(bitmap: Bitmap): Color {
+    val scaled = Bitmap.createScaledBitmap(bitmap, 12, 12, true)
     var rSum = 0.0
     var gSum = 0.0
     var bSum = 0.0
     var wSum = 0.0
-    for (x in 0 until 8) {
-        for (y in 0 until 8) {
+    for (x in 0 until 12) {
+        for (y in 0 until 12) {
             val px = scaled.getPixel(x, y)
             val r = ((px shr 16) and 0xFF) / 255.0
             val g = ((px shr 8) and 0xFF) / 255.0
             val b = (px and 0xFF) / 255.0
             val hi = max(r, max(g, b))
             val lo = min(r, min(g, b))
-            val w = 0.35 + (hi - lo) * 2.1
+            val sat = if (hi > 0.0) (hi - lo) / hi else 0.0
+            val lum = 0.299 * r + 0.587 * g + 0.114 * b
+            val midBoost = if (lum in 0.14..0.84) 1.4 else 0.45
+            val w = (0.18 + sat * 3.0) * midBoost
             rSum += r * w
             gSum += g * w
             bSum += b * w
@@ -182,8 +185,21 @@ private fun sampleMutedColor(bitmap: Bitmap): Color {
         ((bSum / wSum) * 255).toInt().coerceIn(0, 255),
         hsv,
     )
-    hsv[1] = hsv[1].coerceIn(0.32f, 0.78f)
-    hsv[2] = hsv[2].coerceIn(0.30f, 0.58f)
+    hsv[1] = hsv[1].coerceIn(0.36f, 0.84f)
+    hsv[2] = hsv[2].coerceIn(0.40f, 0.68f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+fun vibrantLyricsTint(base: Color): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.RGBToHSV(
+        (base.red * 255).toInt().coerceIn(0, 255),
+        (base.green * 255).toInt().coerceIn(0, 255),
+        (base.blue * 255).toInt().coerceIn(0, 255),
+        hsv,
+    )
+    hsv[1] = (hsv[1] * 1.08f).coerceIn(0.48f, 0.82f)
+    hsv[2] = (hsv[2] * 1.15f).coerceIn(0.52f, 0.72f)
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 

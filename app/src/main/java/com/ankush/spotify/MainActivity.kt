@@ -172,8 +172,11 @@ private fun SpotifyRootApp(
     val eqBands by vm.equalizer.bands.collectAsState()
     val bassBoost by vm.equalizer.bassBoostStrength.collectAsState()
     val loudnessGain by vm.equalizer.loudnessGain.collectAsState()
+    val ytAccountState by vm.ytAccountState.collectAsState()
+    val ytSyncing by vm.ytSyncing.collectAsState()
 
     var showDrawer by remember { mutableStateOf(false) }
+    var showYtLogin by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
@@ -225,7 +228,7 @@ private fun SpotifyRootApp(
     }
 
     val activeDetail = detailStack.lastOrNull()
-    BackHandler(enabled = !showPlayer && !showDrawer && (activeDetail != null || selectedTab != RootTab.HOME)) {
+    BackHandler(enabled = !showPlayer && !showDrawer && !showYtLogin && (activeDetail != null || selectedTab != RootTab.HOME)) {
         if (!vm.popDetail()) vm.selectTab(RootTab.HOME)
     }
 
@@ -288,8 +291,12 @@ private fun SpotifyRootApp(
                     historyCount = history.size,
                     playlists = playlists,
                     savedCollections = savedCollections,
+                    ytAccountState = ytAccountState,
+                    ytSyncing = ytSyncing,
                     bottomPadding = bottomPadding,
                     onAvatarClick = { showDrawer = true },
+                    onOpenYtLogin = { showYtLogin = true },
+                    onSyncYt = { vm.syncYouTubeAccount(showSuccessToast = true) },
                     onOpenLinkDialog = { showLinkDialog = true },
                     onSearchClick = { vm.selectTab(RootTab.SEARCH) },
                     onCreatePlaylist = { showCreatePlaylist = true },
@@ -304,8 +311,13 @@ private fun SpotifyRootApp(
                     offlineSizeLabel = vm.offlineStorageMb(),
                     cacheSizeLabel = vm.streamCacheMb(),
                     sleepRemaining = sleepRemaining,
+                    ytAccountState = ytAccountState,
+                    ytSyncing = ytSyncing,
                     bottomPadding = bottomPadding,
                     onBack = { vm.selectTab(RootTab.HOME) },
+                    onOpenYtLogin = { showYtLogin = true },
+                    onSyncYt = { vm.syncYouTubeAccount(showSuccessToast = true) },
+                    onSignOutYt = vm::signOutYouTube,
                     onOpenLinkDialog = { showLinkDialog = true },
                     onCycleQuality = {
                         val entries = AudioQuality.entries
@@ -453,7 +465,12 @@ private fun SpotifyRootApp(
         // Slide-in Profile Drawer
         ProfileDrawer(
             visible = showDrawer,
+            ytAccountState = ytAccountState,
+            ytSyncing = ytSyncing,
             onDismiss = { showDrawer = false },
+            onOpenYtLogin = { showYtLogin = true },
+            onSyncYt = { vm.syncYouTubeAccount(showSuccessToast = true) },
+            onSignOutYt = vm::signOutYouTube,
             onOpenLink = { showLinkDialog = true },
             onOpenHistory = { vm.openDetail(DetailTarget.History) },
             onOpenDownloads = { vm.openDetail(DetailTarget.Downloads) },
@@ -516,6 +533,21 @@ private fun SpotifyRootApp(
                     onOpenSleepTimer = { showSleepTimer = true },
                 )
             }
+        }
+
+        // In-App YouTube Music Sign-In overlay
+        AnimatedVisibility(
+            visible = showYtLogin,
+            enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it },
+            exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it },
+        ) {
+            com.ankush.spotify.ui.screens.YouTubeMusicLoginScreen(
+                onSignedIn = { cookie ->
+                    showYtLogin = false
+                    vm.onYouTubeSignedIn(cookie)
+                },
+                onClose = { showYtLogin = false },
+            )
         }
     }
 

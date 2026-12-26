@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -90,10 +92,10 @@ fun HomeScreen(
     val haptics = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val headerScrolled by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36 }
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 28 }
     }
     val headerBg by animateColorAsState(
-        targetValue = if (headerScrolled) Color(0xEC000000) else Color.Transparent,
+        targetValue = if (headerScrolled) Color(0xF0000000) else Color.Transparent,
         animationSpec = tween(220),
         label = "homeHeaderBg",
     )
@@ -109,29 +111,37 @@ fun HomeScreen(
         }
         out
     }
-    val topArt = quickItems.firstOrNull()?.artworkUrl
+    val topArt = currentSong?.artworkUrl
+        ?: quickItems.firstOrNull()?.artworkUrl
         ?: shelves.firstOrNull { it.songs.isNotEmpty() }?.songs?.firstOrNull()?.artworkUrl
-    val rawTint = rememberDominantColor(topArt, fallback = Color(0xFF1A3A28))
-    val topTint by animateColorAsState(targetValue = rawTint, animationSpec = tween(600), label = "homeTopTint")
+    val rawTint = rememberDominantColor(topArt, fallback = Color(0xFF1A4D2E))
+    val topTint by animateColorAsState(targetValue = rawTint, animationSpec = tween(680), label = "homeTopTint")
 
     Box(Modifier.fillMaxSize().background(SpotifyTokens.Bg)) {
-        // Smooth ambient wash that blends seamlessly into pure AMOLED #000000
+        // Authentic Spotify dual-layer ambient color wash melting smoothly into pure AMOLED #000000
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(310.dp)
+                .height(360.dp)
                 .background(
                     Brush.verticalGradient(
-                        0f to topTint.copy(alpha = 0.65f),
-                        0.40f to topTint.copy(alpha = 0.20f),
-                        0.82f to Color(0xFF000000).copy(alpha = 0.0f),
+                        0f to topTint.copy(alpha = 0.78f),
+                        0.34f to topTint.copy(alpha = 0.34f),
+                        0.72f to topTint.copy(alpha = 0.08f),
                         1f to Color.Transparent,
+                    ),
+                )
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(topTint.copy(alpha = 0.48f), Color.Transparent),
+                        center = Offset(120f, 80f),
+                        radius = 680f,
                     ),
                 ),
         )
 
         PullToRefreshBox(
-            isRefreshing = isLoading && shelves.isNotEmpty(),
+            isRefreshing = isLoading && shelves.isEmpty(),
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -158,12 +168,15 @@ fun HomeScreen(
                                         Row(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(58.dp)
-                                                .clip(RoundedCornerShape(5.dp))
+                                                .height(56.dp)
+                                                .clip(RoundedCornerShape(4.dp))
                                                 .background(
-                                                    Brush.horizontalGradient(
-                                                        listOf(Color(0xFF212121), Color(0xFF1A1A1A)),
-                                                    ),
+                                                    if (isCur) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.085f),
+                                                )
+                                                .border(
+                                                    0.5.dp,
+                                                    Color.White.copy(alpha = if (isCur) 0.14f else 0.055f),
+                                                    RoundedCornerShape(4.dp),
                                                 )
                                                 .pressScale(0.95f)
                                                 .combinedClickable(
@@ -179,19 +192,20 @@ fun HomeScreen(
                                                 ),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            SpotifyArtwork(song.artworkUrl, cornerRadius = 4.dp, modifier = Modifier.size(58.dp))
+                                            SpotifyArtwork(song.artworkUrl, cornerRadius = 4.dp, modifier = Modifier.size(56.dp))
                                             Text(
                                                 text = song.title,
                                                 color = if (isCur) SpotifyTokens.Green else Color.White,
                                                 fontSize = 12.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 2,
-                                                lineHeight = 15.sp,
+                                                lineHeight = 14.5.sp,
+                                                letterSpacing = (-0.15).sp,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f).padding(horizontal = 9.dp),
+                                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                                             )
                                             if (isCur && isPlaying) {
-                                                PlayingBars(modifier = Modifier.padding(end = 9.dp))
+                                                PlayingBars(modifier = Modifier.padding(end = 8.dp))
                                             }
                                         }
                                     }
@@ -228,7 +242,7 @@ fun HomeScreen(
                             color = Color.White,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.4).sp,
+                            letterSpacing = (-0.5).sp,
                             modifier = Modifier.padding(horizontal = SpotifyTokens.Gutter),
                         )
                         when (shelf.style) {
@@ -241,13 +255,18 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .width(138.dp)
                                             .pressScale(0.95f)
-                                            .clickable { onCollectionClick(artist) },
+                                            .clickable {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onCollectionClick(artist)
+                                            },
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
                                         SpotifyArtwork(
                                             url = artist.artworkUrl,
                                             cornerRadius = 999.dp,
-                                            modifier = Modifier.size(138.dp),
+                                            modifier = Modifier
+                                                .size(138.dp)
+                                                .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp)),
                                         )
                                         Spacer(Modifier.height(9.dp))
                                         Text(
@@ -264,7 +283,7 @@ fun HomeScreen(
                             }
                             ShelfStyle.COLLECTIONS -> LazyRow(
                                 contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
-                                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 items(shelf.collections.size, key = { "${shelf.title}_${shelf.collections[it].id}_$it" }) { idx ->
                                     val col = shelf.collections[idx]
@@ -273,23 +292,35 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .width(154.dp)
                                             .pressScale(0.95f)
-                                            .clickable { onCollectionClick(col) },
+                                            .clickable {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onCollectionClick(col)
+                                            },
                                     ) {
-                                        Box(Modifier.size(154.dp).clip(RoundedCornerShape(6.dp))) {
-                                            SpotifyArtwork(col.artworkUrl, cornerRadius = 6.dp, modifier = Modifier.fillMaxSize())
+                                        Box(Modifier.size(154.dp).clip(RoundedCornerShape(4.dp))) {
+                                            SpotifyArtwork(col.artworkUrl, cornerRadius = 4.dp, modifier = Modifier.fillMaxSize())
+                                            Box(
+                                                Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            0.55f to Color.Transparent,
+                                                            1f to Color.Black.copy(alpha = 0.55f),
+                                                        ),
+                                                    ),
+                                            )
                                             Box(
                                                 Modifier
                                                     .align(Alignment.BottomCenter)
                                                     .fillMaxWidth()
-                                                    .height(5.dp)
+                                                    .height(4.dp)
                                                     .background(stripe),
                                             )
-                                            // Signature minimal Spotify-style green corner mark on editorial mixes
                                             Box(
                                                 Modifier
                                                     .align(Alignment.TopStart)
                                                     .padding(8.dp)
-                                                    .size(8.dp)
+                                                    .size(7.dp)
                                                     .clip(RoundedCornerShape(999.dp))
                                                     .background(stripe),
                                             )
@@ -302,7 +333,7 @@ fun HomeScreen(
                             }
                             ShelfStyle.SONGS -> LazyRow(
                                 contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
-                                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 items(shelf.songs, key = { "${shelf.title}_${it.id}" }) { song ->
                                     val isCur = currentSong?.id == song.id
@@ -322,11 +353,25 @@ fun HomeScreen(
                                                 },
                                             ),
                                     ) {
-                                        SpotifyArtwork(
-                                            url = song.artworkUrl,
-                                            cornerRadius = 6.dp,
-                                            modifier = Modifier.size(152.dp),
-                                        )
+                                        Box(Modifier.size(152.dp)) {
+                                            SpotifyArtwork(
+                                                url = song.artworkUrl,
+                                                cornerRadius = 4.dp,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                            if (isCur && isPlaying) {
+                                                Box(
+                                                    Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(7.dp)
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(Color.Black.copy(alpha = 0.72f))
+                                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                                ) {
+                                                    PlayingBars()
+                                                }
+                                            }
+                                        }
                                         Spacer(Modifier.height(8.dp))
                                         Text(
                                             text = song.title,
@@ -352,7 +397,7 @@ fun HomeScreen(
             }
         }
 
-        // Sticky Spotify Home header ([Avatar] + filter chips) pinned cleanly over scroll
+        // Sticky Spotify Home header ([Avatar] + translucent filter chips)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -371,7 +416,7 @@ fun HomeScreen(
                 items(HomeChips) { chip ->
                     val selected = chip == selectedChip
                     val chipBg by animateColorAsState(
-                        if (selected) SpotifyTokens.Green else Color(0xFF232323).copy(alpha = 0.94f),
+                        if (selected) SpotifyTokens.Green else Color(0xCC2A2A2A),
                         tween(180),
                         label = "chipBg",
                     )
@@ -384,6 +429,11 @@ fun HomeScreen(
                         modifier = Modifier
                             .clip(SpotifyTokens.PillShape)
                             .background(chipBg)
+                            .border(
+                                0.5.dp,
+                                if (selected) Color.Transparent else Color.White.copy(alpha = 0.08f),
+                                SpotifyTokens.PillShape,
+                            )
                             .pressScale(0.93f)
                             .clickable {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)

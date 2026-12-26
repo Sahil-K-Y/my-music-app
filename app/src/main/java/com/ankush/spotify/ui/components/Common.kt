@@ -486,12 +486,12 @@ fun SpotifyMiniPlayer(
     val dominant = rememberDominantColor(song.artworkUrl, fallback = Color(0xFF282828))
     val containerColor by animateColorAsState(
         targetValue = Color(
-            red = (dominant.red * 0.66f).coerceIn(0.06f, 0.72f),
-            green = (dominant.green * 0.66f).coerceIn(0.06f, 0.72f),
-            blue = (dominant.blue * 0.66f).coerceIn(0.06f, 0.72f),
+            red = (dominant.red * 0.78f).coerceIn(0.08f, 0.78f),
+            green = (dominant.green * 0.78f).coerceIn(0.08f, 0.78f),
+            blue = (dominant.blue * 0.78f).coerceIn(0.08f, 0.78f),
             alpha = 1f,
         ),
-        animationSpec = tween(420),
+        animationSpec = tween(460),
         label = "miniBg",
     )
     val smoothProgress = remember(song.id) { Animatable(progress.coerceIn(0f, 1f)) }
@@ -729,7 +729,12 @@ private fun NavItem(
 @Composable
 fun ProfileDrawer(
     visible: Boolean,
+    ytAccountState: com.ankush.spotify.data.YtAccountState,
+    ytSyncing: Boolean,
     onDismiss: () -> Unit,
+    onOpenYtLogin: () -> Unit,
+    onSyncYt: () -> Unit,
+    onSignOutYt: () -> Unit,
     onOpenLink: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
@@ -768,11 +773,96 @@ fun ProfileDrawer(
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text("Spotify", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text("View library & settings", color = SpotifyTokens.TextSecondary, fontSize = 12.5.sp)
+                        Text(
+                            if (ytAccountState.isSignedIn) ytAccountState.displayName else "View library & settings",
+                            color = if (ytAccountState.isSignedIn) SpotifyTokens.Green else SpotifyTokens.TextSecondary,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
+                // YouTube Music Account card
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (ytAccountState.isSignedIn) Color(0xFF0E1D13) else Color(0xFF222222))
+                        .border(
+                            0.7.dp,
+                            if (ytAccountState.isSignedIn) SpotifyTokens.Green.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f),
+                            RoundedCornerShape(10.dp),
+                        )
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (ytAccountState.isSignedIn) {
+                        Text(
+                            "YouTube Music Connected",
+                            color = SpotifyTokens.Green,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} playlists",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                Modifier
+                                    .clip(SpotifyTokens.PillShape)
+                                    .background(SpotifyTokens.Green)
+                                    .pressScale(0.93f)
+                                    .clickable { if (!ytSyncing) onSyncYt() }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    if (ytSyncing) "Syncing…" else "Sync now",
+                                    color = Color.Black,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .clip(SpotifyTokens.PillShape)
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.3f), SpotifyTokens.PillShape)
+                                    .pressScale(0.93f)
+                                    .clickable { onSignOutYt() }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text("Sign out", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    } else {
+                        Text(
+                            "Connect your YouTube Music ID",
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "Sync your Likes & Playlists locally and like songs live.",
+                            color = SpotifyTokens.TextSecondary,
+                            fontSize = 11.5.sp,
+                        )
+                        Box(
+                            Modifier
+                                .clip(SpotifyTokens.PillShape)
+                                .background(SpotifyTokens.Green)
+                                .pressScale(0.93f)
+                                .clickable { onDismiss(); onOpenYtLogin() }
+                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                        ) {
+                            Text("Sign in", color = Color.Black, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
                 HorizontalDivider(color = SpotifyTokens.Divider)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 SheetRow(Icons.Rounded.Link, "Open YouTube Music link", "Play song or import playlist", SpotifyTokens.Green) { onDismiss(); onOpenLink() }
                 SheetRow(Icons.Outlined.History, "Recents", "Your listening history") { onDismiss(); onOpenHistory() }
                 SheetRow(Icons.Outlined.DownloadForOffline, "Downloads", "Saved offline songs") { onDismiss(); onOpenDownloads() }

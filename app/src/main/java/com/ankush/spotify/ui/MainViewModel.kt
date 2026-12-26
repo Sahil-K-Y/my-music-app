@@ -48,9 +48,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val db = app.database
     private val engine = app.engine
     private val lyricsRepo = app.lyrics
+    val ytAuth = app.ytAuth
+    val ytAccount = app.ytAccount
+    val ytAccountState = ytAuth.state
     val downloads = app.downloads
     val equalizer = app.equalizer
     val settings = app.settings
+
+    private val _ytSyncing = MutableStateFlow(false)
+    val ytSyncing: StateFlow<Boolean> = _ytSyncing.asStateFlow()
 
     private var controller: MediaController? = null
     private var songMap = mutableMapOf<String, Song>()
@@ -188,6 +194,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadHome("All", force = false)
         connectMediaController()
         startTicker()
+        if (ytAuth.isSignedIn) {
+            syncYouTubeAccount(showSuccessToast = false)
+        }
     }
 
     private fun connectMediaController() {
@@ -599,8 +608,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _likedSongs.value = db.getLikedSongs()
             _likedIds.value = db.getLikedIds()
             if (_detailStack.value.lastOrNull() == DetailTarget.LikedSongs) _detailSongs.value = _likedSongs.value
-            showNotice(if (liked) "Added to Liked Songs" else "Removed from Liked Songs")
+            val synced = if (!song.isLocal && ytAuth.isSignedIn) {
+                runCatching { ytAccount.setLikeStatus(song.id, liked) }.getOrDefault(false)
+            } else false
+            val suffix = if (synced) " • YouTube Music" else ""
+            showNotice((if (liked) "Added to Liked Songs" else "Removed from Liked Songs") + suffix)
         }
+    }
+
+    fun onYouTubeSignedIn(rawCookie: String) {
+        ytAuth.saveSession(rawCookie)
+        showNotice("Connected! Syncing YouTube Music…")
+        syncYouTubeAccount(showSuccessToast = true)
+    }
+
+    fun syncYouTubeAccount(showSuccessToast: Boolean = true) {
+        if (!ytAuth.isSignedIn || _ytSyncing.value) return
+        viewModelScope.launch {
+            _ytSyncing.value = true
+            runCatching {
+                val res = ytAccount.syncLibrary()
+                withContext(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    res.likedSongs.forEachIndexed { idx, song ->
+                        db.upsertLikedSong(song, likedAtMs = now - idx * 10L)
+                    }
+                    res.playlists.forEachIndexed { idx, col ->
+                        db.upsertSavedCollection(col, savedAtMs = now - idx * 10L)
+                    }
+                }
+                ytAuth.recordSync(res.likedSongs.size, res.playlists.size)
+                refreshLibraryState()
+                if (showSuccessToast) {
+                    showNotice("Synced ${res.likedSongs.size} likes & ${res.playlists.size} playlists")
+                }
+            }.onFailure {
+                if (showSuccessToast) showNotice("Could not sync YouTube Music — try signing in again")
+            }
+            _ytSyncing.value = false
+        }
+    }
+
+    fun signOutYouTube() {
+        ytAuth.signOut()
+        showNotice("Disconnected YouTube Music account")
     }
 
     fun toggleSaveCollection(item: BrowseItem) {

@@ -7,6 +7,8 @@ import com.ankush.spotify.data.LyricsRepository
 import com.ankush.spotify.data.OfflineDownloadManager
 import com.ankush.spotify.data.OkHttpNewPipeDownloader
 import com.ankush.spotify.data.SettingsStore
+import com.ankush.spotify.data.YouTubeMusicAccountClient
+import com.ankush.spotify.data.YouTubeMusicAuthManager
 import com.ankush.spotify.data.YouTubeMusicEngine
 import com.ankush.spotify.playback.EqualizerManager
 import org.schabi.newpipe.extractor.NewPipe
@@ -20,6 +22,10 @@ class SpotifyApp : Application() {
     lateinit var settings: SettingsStore
         private set
     lateinit var engine: YouTubeMusicEngine
+        private set
+    lateinit var ytAuth: YouTubeMusicAuthManager
+        private set
+    lateinit var ytAccount: YouTubeMusicAccountClient
         private set
     lateinit var lyrics: LyricsRepository
         private set
@@ -42,6 +48,8 @@ class SpotifyApp : Application() {
         database = LocalDatabase(this)
         settings = SettingsStore(this)
         engine = YouTubeMusicEngine()
+        ytAuth = YouTubeMusicAuthManager(this)
+        ytAccount = YouTubeMusicAccountClient(ytAuth)
         lyrics = LyricsRepository()
         downloads = OfflineDownloadManager(this, database, engine, settings)
         localScanner = LocalMediaScanner(this)

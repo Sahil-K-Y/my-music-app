@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ankush.spotify.BuildConfig
+import com.ankush.spotify.data.YtAccountState
 import com.ankush.spotify.model.AudioQuality
 import com.ankush.spotify.ui.components.AppAvatar
 import com.ankush.spotify.ui.components.SheetRow
@@ -58,8 +59,13 @@ fun SettingsScreen(
     offlineSizeLabel: String,
     cacheSizeLabel: String,
     sleepRemaining: String?,
+    ytAccountState: YtAccountState,
+    ytSyncing: Boolean,
     bottomPadding: Dp,
     onBack: () -> Unit,
+    onOpenYtLogin: () -> Unit,
+    onSyncYt: () -> Unit,
+    onSignOutYt: () -> Unit,
     onOpenLinkDialog: () -> Unit,
     onCycleQuality: () -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
@@ -102,7 +108,11 @@ fun SettingsScreen(
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text("Spotify", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("Personal standalone player", color = SpotifyTokens.TextSecondary, fontSize = 13.sp)
+                        Text(
+                            if (ytAccountState.isSignedIn) "Connected: ${ytAccountState.displayName}" else "Personal standalone player",
+                            color = if (ytAccountState.isSignedIn) SpotifyTokens.Green else SpotifyTokens.TextSecondary,
+                            fontSize = 13.sp,
+                        )
                     }
                 }
                 HorizontalDivider(color = SpotifyTokens.Divider)
@@ -110,6 +120,28 @@ fun SettingsScreen(
             }
 
             item {
+                if (ytAccountState.isSignedIn) {
+                    SheetRow(
+                        Icons.Outlined.Cached,
+                        if (ytSyncing) "Syncing YouTube Music…" else "Sync YouTube Music library",
+                        "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} playlists synced",
+                        SpotifyTokens.Green,
+                    ) { if (!ytSyncing) onSyncYt() }
+                    SheetRow(
+                        Icons.Outlined.DeleteOutline,
+                        "Disconnect YouTube Music",
+                        "Sign out & clear local session cookies",
+                        SpotifyTokens.Error,
+                    ) { onSignOutYt() }
+                } else {
+                    SheetRow(
+                        Icons.Outlined.AutoAwesome,
+                        "Sign in to YouTube Music",
+                        "Sync your Liked Songs, Playlists & live Likes",
+                        SpotifyTokens.Green,
+                    ) { onOpenYtLogin() }
+                }
+                HorizontalDivider(color = SpotifyTokens.Divider, modifier = Modifier.padding(vertical = 4.dp))
                 SheetRow(Icons.Rounded.Link, "Open / import YouTube Music link", "Play song URL or import playlist into Library", SpotifyTokens.Green) { onOpenLinkDialog() }
                 SheetRow(Icons.Outlined.GraphicEq, "Audio quality", "${quality.label} (tap to cycle)") { onCycleQuality() }
                 SheetRow(Icons.Outlined.Speed, "Playback speed", "${"%.2f".format(speed).trimEnd('0').trimEnd('.')}x") { onOpenSpeed() }
