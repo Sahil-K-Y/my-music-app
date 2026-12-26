@@ -1,8 +1,16 @@
 package com.ankush.spotify.ui.screens
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,20 +39,26 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +68,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ankush.spotify.R
+import com.ankush.spotify.data.YouTubeMusicEngine
 import com.ankush.spotify.model.BrowseItem
 import com.ankush.spotify.model.BrowseType
 import com.ankush.spotify.model.SearchFilter
@@ -107,7 +122,12 @@ fun SearchScreen(
     onSongMenu: (Song) -> Unit,
     onCollectionClick: (BrowseItem) -> Unit,
     onAvatarClick: () -> Unit,
+    onOpenLinkDialog: () -> Unit,
+    onOpenYouTubeLink: (String, Boolean) -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val parsedLink = remember(query) { YouTubeMusicEngine.parseYouTubeLink(query) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -115,12 +135,34 @@ fun SearchScreen(
             .windowInsetsPadding(WindowInsets.statusBars),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = SpotifyTokens.Gutter, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = SpotifyTokens.Gutter, end = 12.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AppAvatar(size = 33.dp, onClick = onAvatarClick)
             Spacer(Modifier.width(12.dp))
-            Text("Search", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp)
+            Text(
+                "Search",
+                color = Color.White,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenLinkDialog()
+                },
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF1A1A1A))
+                    .pressScale(0.90f),
+            ) {
+                Icon(Icons.Rounded.Link, "Open YouTube Music link", tint = Color.White, modifier = Modifier.size(21.dp))
+            }
         }
 
         // Authentic pure white Spotify Search bar
@@ -129,7 +171,8 @@ fun SearchScreen(
                 .fillMaxWidth()
                 .padding(horizontal = SpotifyTokens.Gutter)
                 .height(48.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .shadow(4.dp, RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(Color.White)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -165,7 +208,82 @@ fun SearchScreen(
             }
         }
 
-        if (query.isNotBlank()) {
+        // Live YouTube / YouTube Music link auto-detect banner
+        AnimatedVisibility(
+            visible = parsedLink != null,
+            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
+        ) {
+            parsedLink?.let { link ->
+                val label = when (link) {
+                    is YouTubeMusicEngine.ParsedYouTubeLink.Video -> "YouTube Music song link detected"
+                    is YouTubeMusicEngine.ParsedYouTubeLink.Playlist -> "YouTube Music playlist detected"
+                    is YouTubeMusicEngine.ParsedYouTubeLink.Artist -> "YouTube Music artist link detected"
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = SpotifyTokens.Gutter, vertical = 10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF0E1D13))
+                        .border(1.dp, SpotifyTokens.Green.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Link, null, tint = SpotifyTokens.Green, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                query.trim(),
+                                color = SpotifyTokens.TextSecondary,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier
+                                .clip(SpotifyTokens.PillShape)
+                                .background(SpotifyTokens.Green)
+                                .pressScale(0.94f)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenYouTubeLink(query, false)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                if (link is YouTubeMusicEngine.ParsedYouTubeLink.Video) "Play now" else "Open",
+                                color = Color.Black,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (link is YouTubeMusicEngine.ParsedYouTubeLink.Playlist) {
+                            Box(
+                                Modifier
+                                    .clip(SpotifyTokens.PillShape)
+                                    .border(1.dp, Color.White.copy(alpha = 0.45f), SpotifyTokens.PillShape)
+                                    .pressScale(0.94f)
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenYouTubeLink(query, true)
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                Text("Import Playlist", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (query.isNotBlank() && parsedLink == null) {
             Spacer(Modifier.height(12.dp))
             LazyRow(
                 contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
@@ -173,14 +291,20 @@ fun SearchScreen(
             ) {
                 items(SearchFilter.entries) { item ->
                     val selected = item == filter
+                    val chipBg by animateColorAsState(if (selected) SpotifyTokens.Green else SpotifyTokens.Card, tween(180), label = "sChipBg")
+                    val chipFg by animateColorAsState(if (selected) Color.Black else Color.White, tween(180), label = "sChipFg")
                     Box(
                         Modifier
                             .clip(SpotifyTokens.PillShape)
-                            .background(if (selected) SpotifyTokens.Green else SpotifyTokens.Card)
-                            .clickable { onFilterChange(item) }
+                            .background(chipBg)
+                            .pressScale(0.93f)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onFilterChange(item)
+                            }
                             .padding(horizontal = 14.dp, vertical = 7.dp),
                     ) {
-                        Text(item.label, color = if (selected) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(item.label, color = chipFg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -246,17 +370,30 @@ fun SearchScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(100.dp)
+                                    .height(102.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(tile.color)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.14f),
+                                                Color.Transparent,
+                                                Color.Black.copy(alpha = 0.24f),
+                                            ),
+                                        ),
+                                    )
                                     .pressScale(0.95f)
-                                    .clickable { onSubmit(tile.query) },
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSubmit(tile.query)
+                                    },
                             ) {
                                 Text(
                                     text = tile.label,
                                     color = Color.White,
                                     fontSize = 16.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = (-0.3).sp,
                                     modifier = Modifier.padding(start = 12.dp, top = 12.dp),
                                 )
                                 Image(
@@ -268,7 +405,7 @@ fun SearchScreen(
                                         .offset(x = 12.dp, y = 8.dp)
                                         .size(72.dp)
                                         .rotate(24f)
-                                        .shadow(6.dp, RoundedCornerShape(4.dp))
+                                        .shadow(8.dp, RoundedCornerShape(4.dp))
                                         .clip(RoundedCornerShape(4.dp)),
                                 )
                             }
@@ -279,7 +416,7 @@ fun SearchScreen(
             } else if (isLoading) {
                 item { ShimmerSongRows(8) }
             } else {
-                if (suggestions.isNotEmpty() && results.isEmpty()) {
+                if (suggestions.isNotEmpty() && results.isEmpty() && parsedLink == null) {
                     items(suggestions, key = { "sug_$it" }) { sug ->
                         Row(
                             Modifier
@@ -307,14 +444,22 @@ fun SearchScreen(
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(SpotifyTokens.Elevated)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFF1E1E1E), Color(0xFF101010)),
+                                        ),
+                                    )
+                                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
                                     .pressScale(0.97f)
-                                    .clickable { onSongClick(s) }
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSongClick(s)
+                                    }
                                     .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                SpotifyArtwork(s.artworkUrl, cornerRadius = 6.dp, modifier = Modifier.size(74.dp))
+                                SpotifyArtwork(s.artworkUrl, cornerRadius = 6.dp, modifier = Modifier.size(76.dp))
                                 Spacer(Modifier.width(14.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(s.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -322,10 +467,19 @@ fun SearchScreen(
                                     Text("Song • ${s.artist}", color = SpotifyTokens.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Box(
-                                    Modifier.size(44.dp).clip(CircleShape).background(SpotifyTokens.Green).clickable { onSongClick(s) },
+                                    Modifier
+                                        .size(46.dp)
+                                        .shadow(8.dp, CircleShape)
+                                        .clip(CircleShape)
+                                        .background(SpotifyTokens.Green)
+                                        .pressScale(0.90f)
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSongClick(s)
+                                        },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(26.dp))
+                                    Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(28.dp))
                                 }
                             }
                         }

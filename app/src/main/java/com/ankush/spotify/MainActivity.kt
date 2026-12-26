@@ -12,11 +12,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ankush.spotify.data.YouTubeMusicEngine
 import com.ankush.spotify.model.AudioQuality
 import com.ankush.spotify.model.BrowseType
 import com.ankush.spotify.model.DetailTarget
@@ -53,6 +60,7 @@ import com.ankush.spotify.ui.components.SongMenuSheet
 import com.ankush.spotify.ui.components.SpeedSheet
 import com.ankush.spotify.ui.components.SpotifyBottomNavBar
 import com.ankush.spotify.ui.components.SpotifyMiniPlayer
+import com.ankush.spotify.ui.components.YouTubeLinkDialog
 import com.ankush.spotify.ui.screens.ArtistScreen
 import com.ankush.spotify.ui.screens.DetailScreen
 import com.ankush.spotify.ui.screens.HomeScreen
@@ -62,22 +70,54 @@ import com.ankush.spotify.ui.screens.SearchScreen
 import com.ankush.spotify.ui.screens.SettingsScreen
 import com.ankush.spotify.ui.theme.SpotifyTheme
 import com.ankush.spotify.ui.theme.SpotifyTokens
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val incomingLink = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureLinkIntent(intent)
         setContent {
             SpotifyTheme {
-                SpotifyRootApp()
+                SpotifyRootApp(
+                    incomingLinkFlow = incomingLink,
+                    onConsumeIncomingLink = { incomingLink.value = null },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureLinkIntent(intent)
+    }
+
+    private fun captureLinkIntent(intent: Intent?) {
+        if (intent == null) return
+        val raw = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString
+            Intent.ACTION_SEND -> if (intent.type?.startsWith("text/") == true) {
+                intent.getStringExtra(Intent.EXTRA_TEXT)
+            } else null
+            else -> null
+        }
+        if (!raw.isNullOrBlank() && YouTubeMusicEngine.isYouTubeUrl(raw)) {
+            incomingLink.value = raw
         }
     }
 }
 
 @Composable
-private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
+private fun SpotifyRootApp(
+    incomingLinkFlow: MutableStateFlow<String?>,
+    onConsumeIncomingLink: () -> Unit,
+    vm: MainViewModel = viewModel(),
+) {
     val context = LocalContext.current
+    val pendingLink by incomingLinkFlow.collectAsState()
 
     val selectedTab by vm.selectedTab.collectAsState()
     val detailStack by vm.detailStack.collectAsState()
@@ -136,6 +176,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
     var showDrawer by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
+    var showLinkDialog by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
     var showSleepTimer by remember { mutableStateOf(false) }
@@ -164,6 +205,12 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
         }
     }
 
+    LaunchedEffect(pendingLink) {
+        val raw = pendingLink ?: return@LaunchedEffect
+        onConsumeIncomingLink()
+        vm.openYouTubeLink(raw, importPlaylist = false)
+    }
+
     LaunchedEffect(notice) {
         val msg = notice ?: return@LaunchedEffect
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -185,68 +232,16 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
     val bottomPadding = if (currentSong != null) 146.dp else 82.dp
 
     Box(Modifier.fillMaxSize().background(SpotifyTokens.Bg)) {
-        if (activeDetail is DetailTarget.RemoteCollection && activeDetail.item.type == BrowseType.ARTIST) {
-            val isFollowing = savedCollections.any { it.id == activeDetail.item.id }
-            ArtistScreen(
-                data = artistPage,
-                fallbackTitle = activeDetail.item.title,
-                fallbackArt = activeDetail.item.artworkUrl,
-                isLoading = detailLoading,
-                isFollowing = isFollowing,
-                currentSong = currentSong,
-                isPlaying = isPlaying,
-                downloadedIds = downloadedIds,
-                bottomPadding = bottomPadding,
-                onBack = { vm.popDetail() },
-                onToggleFollow = { vm.toggleSaveCollection(activeDetail.item) },
-                onPlayTop = vm::playQueue,
-                onSongMenu = { menuSong = it },
-                onOpenAlbum = { album -> vm.openDetail(DetailTarget.RemoteCollection(album)) },
-            )
-        } else if (activeDetail != null) {
-            val isSaved = if (activeDetail is DetailTarget.RemoteCollection) {
-                savedCollections.any { it.id == activeDetail.item.id }
-            } else false
-            DetailScreen(
-                target = activeDetail,
-                songs = detailSongs,
-                isLoading = detailLoading,
-                isSaved = isSaved,
-                currentSong = currentSong,
-                isPlaying = isPlaying,
-                downloadedIds = downloadedIds,
-                activeDownloads = activeDownloads,
-                bottomPadding = bottomPadding,
-                onBack = { vm.popDetail() },
-                onPlayAll = vm::playQueue,
-                onSongMenu = { menuSong = it },
-                onToggleSave = if (activeDetail is DetailTarget.RemoteCollection) {
-                    { vm.toggleSaveCollection(activeDetail.item) }
-                } else null,
-                onDownloadAll = {
-                    val toGet = detailSongs.filter { !it.isLocal && it.id !in downloadedIds }
-                    if (toGet.isEmpty()) {
-                        vm.showNotice("All songs already offline")
-                    } else {
-                        toGet.take(10).forEach { vm.downloadSong(it) }
-                        vm.showNotice("Downloading ${toGet.take(10).size} songs…")
-                    }
-                },
-                onDeletePlaylist = if (activeDetail is DetailTarget.UserPlaylist) {
-                    { vm.deletePlaylist(activeDetail.playlistId) }
-                } else null,
-                onScanLocal = if (activeDetail == DetailTarget.LocalFiles) {
-                    {
-                        if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
-                            vm.scanLocalFiles()
-                        } else {
-                            audioPermLauncher.launch(audioPermission)
-                        }
-                    }
-                } else null,
-            )
-        } else {
-            when (selectedTab) {
+        // Base tab content with smooth crossfade
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = {
+                (fadeIn(tween(180, easing = FastOutSlowInEasing))) togetherWith
+                    (fadeOut(tween(120, easing = FastOutSlowInEasing)))
+            },
+            label = "rootTab",
+        ) { tab ->
+            when (tab) {
                 RootTab.HOME -> HomeScreen(
                     selectedChip = homeChip,
                     shelves = homeShelves,
@@ -283,6 +278,8 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                     onSongMenu = { menuSong = it },
                     onCollectionClick = { vm.openDetail(DetailTarget.RemoteCollection(it)) },
                     onAvatarClick = { showDrawer = true },
+                    onOpenLinkDialog = { showLinkDialog = true },
+                    onOpenYouTubeLink = vm::openYouTubeLink,
                 )
                 RootTab.LIBRARY -> LibraryScreen(
                     likedCount = likedSongs.size,
@@ -293,6 +290,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                     savedCollections = savedCollections,
                     bottomPadding = bottomPadding,
                     onAvatarClick = { showDrawer = true },
+                    onOpenLinkDialog = { showLinkDialog = true },
                     onSearchClick = { vm.selectTab(RootTab.SEARCH) },
                     onCreatePlaylist = { showCreatePlaylist = true },
                     onOpenTarget = { target ->
@@ -308,6 +306,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                     sleepRemaining = sleepRemaining,
                     bottomPadding = bottomPadding,
                     onBack = { vm.selectTab(RootTab.HOME) },
+                    onOpenLinkDialog = { showLinkDialog = true },
                     onCycleQuality = {
                         val entries = AudioQuality.entries
                         vm.setAudioQuality(entries[(quality.ordinal + 1) % entries.size])
@@ -343,6 +342,88 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
             }
         }
 
+        // Opaque horizontal slide-over Detail / Artist pages on top of tabs
+        AnimatedContent(
+            targetState = activeDetail,
+            transitionSpec = {
+                if (targetState != null && initialState == null) {
+                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } togetherWith
+                        fadeOut(tween(120))
+                } else if (targetState == null && initialState != null) {
+                    fadeIn(tween(120)) togetherWith
+                        slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it }
+                } else if (targetState != null && initialState != null) {
+                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 2 } togetherWith
+                        slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 4 }
+                } else {
+                    fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                }
+            },
+            label = "detailSlide",
+        ) { detail ->
+            if (detail is DetailTarget.RemoteCollection && detail.item.type == BrowseType.ARTIST) {
+                val isFollowing = savedCollections.any { it.id == detail.item.id }
+                ArtistScreen(
+                    data = artistPage,
+                    fallbackTitle = detail.item.title,
+                    fallbackArt = detail.item.artworkUrl,
+                    isLoading = detailLoading,
+                    isFollowing = isFollowing,
+                    currentSong = currentSong,
+                    isPlaying = isPlaying,
+                    downloadedIds = downloadedIds,
+                    bottomPadding = bottomPadding,
+                    onBack = { vm.popDetail() },
+                    onToggleFollow = { vm.toggleSaveCollection(detail.item) },
+                    onPlayTop = vm::playQueue,
+                    onSongMenu = { menuSong = it },
+                    onOpenAlbum = { album -> vm.openDetail(DetailTarget.RemoteCollection(album)) },
+                )
+            } else if (detail != null) {
+                val isSaved = if (detail is DetailTarget.RemoteCollection) {
+                    savedCollections.any { it.id == detail.item.id }
+                } else false
+                DetailScreen(
+                    target = detail,
+                    songs = detailSongs,
+                    isLoading = detailLoading,
+                    isSaved = isSaved,
+                    currentSong = currentSong,
+                    isPlaying = isPlaying,
+                    downloadedIds = downloadedIds,
+                    activeDownloads = activeDownloads,
+                    bottomPadding = bottomPadding,
+                    onBack = { vm.popDetail() },
+                    onPlayAll = vm::playQueue,
+                    onSongMenu = { menuSong = it },
+                    onToggleSave = if (detail is DetailTarget.RemoteCollection) {
+                        { vm.toggleSaveCollection(detail.item) }
+                    } else null,
+                    onDownloadAll = {
+                        val toGet = detailSongs.filter { !it.isLocal && it.id !in downloadedIds }
+                        if (toGet.isEmpty()) {
+                            vm.showNotice("All songs already offline")
+                        } else {
+                            toGet.take(10).forEach { vm.downloadSong(it) }
+                            vm.showNotice("Downloading ${toGet.take(10).size} songs…")
+                        }
+                    },
+                    onDeletePlaylist = if (detail is DetailTarget.UserPlaylist) {
+                        { vm.deletePlaylist(detail.playlistId) }
+                    } else null,
+                    onScanLocal = if (detail == DetailTarget.LocalFiles) {
+                        {
+                            if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
+                                vm.scanLocalFiles()
+                            } else {
+                                audioPermLauncher.launch(audioPermission)
+                            }
+                        }
+                    } else null,
+                )
+            }
+        }
+
         // Bottom flush Spotify MiniPlayer + 4-tab navigation bar
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             currentSong?.let { song ->
@@ -373,6 +454,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
         ProfileDrawer(
             visible = showDrawer,
             onDismiss = { showDrawer = false },
+            onOpenLink = { showLinkDialog = true },
             onOpenHistory = { vm.openDetail(DetailTarget.History) },
             onOpenDownloads = { vm.openDetail(DetailTarget.Downloads) },
             onOpenLocalFiles = openLocalFiles,
@@ -384,16 +466,16 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
         AnimatedVisibility(
             visible = showPlayer && currentSong != null,
             enter = slideInVertically(
-                animationSpec = androidx.compose.animation.core.tween(
+                animationSpec = tween(
                     durationMillis = 280,
-                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                    easing = FastOutSlowInEasing,
                 ),
                 initialOffsetY = { it },
             ),
             exit = slideOutVertically(
-                animationSpec = androidx.compose.animation.core.tween(
+                animationSpec = tween(
                     durationMillis = 240,
-                    easing = androidx.compose.animation.core.FastOutSlowInEasing,
+                    easing = FastOutSlowInEasing,
                 ),
                 targetOffsetY = { it },
             ),
@@ -422,6 +504,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
                     onSeekFraction = vm::seekToFraction,
                     onSeekMs = vm::seekToMs,
                     onToggleLike = { vm.toggleLike(song) },
+                    onEnsureLiked = { vm.ensureLiked(song) },
                     onDownload = { vm.downloadSong(song) },
                     onToggleShuffle = vm::toggleShuffle,
                     onCycleRepeat = vm::cycleRepeat,
@@ -440,6 +523,7 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
         CreateSheet(
             onDismiss = { showCreateSheet = false },
             onCreatePlaylist = { showCreatePlaylist = true },
+            onOpenLink = { showLinkDialog = true },
             onOpenLocalFiles = openLocalFiles,
             onOpenDownloads = { vm.openDetail(DetailTarget.Downloads) },
         )
@@ -449,6 +533,13 @@ private fun SpotifyRootApp(vm: MainViewModel = viewModel()) {
         CreatePlaylistDialog(
             onDismiss = { showCreatePlaylist = false },
             onCreate = { vm.createPlaylist(it) },
+        )
+    }
+
+    if (showLinkDialog) {
+        YouTubeLinkDialog(
+            onDismiss = { showLinkDialog = false },
+            onOpenSongOrPlaylist = { raw, importPl -> vm.openYouTubeLink(raw, importPlaylist = importPl) },
         )
     }
 

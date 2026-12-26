@@ -2,10 +2,16 @@ package com.ankush.spotify.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -14,11 +20,13 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +77,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,9 +97,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,6 +115,7 @@ import com.ankush.spotify.model.LyricsResult
 import com.ankush.spotify.model.RepeatModeState
 import com.ankush.spotify.model.Song
 import com.ankush.spotify.ui.components.AnimatedPlayIcon
+import com.ankush.spotify.ui.components.PlayingBars
 import com.ankush.spotify.ui.components.SpotifyArtwork
 import com.ankush.spotify.ui.components.SpotifyThinScrubber
 import com.ankush.spotify.ui.components.pressScale
@@ -138,6 +151,7 @@ fun NowPlayingScreen(
     onSeekFraction: (Float) -> Unit,
     onSeekMs: (Long) -> Unit,
     onToggleLike: () -> Unit,
+    onEnsureLiked: () -> Unit,
     onDownload: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
@@ -150,16 +164,40 @@ fun NowPlayingScreen(
 ) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val dominant = rememberDominantColor(song.artworkUrl, fallback = Color(0xFF282828))
-    val lyricsCardColor = remember(dominant) {
+    val dismissThresholdPx = with(LocalDensity.current) { 125.dp.toPx() }
+    val dragOffsetY = remember { Animatable(0f) }
+
+    val dominantTarget = rememberDominantColor(song.artworkUrl, fallback = Color(0xFF282828))
+    val dominant by animateColorAsState(
+        targetValue = dominantTarget,
+        animationSpec = tween(550),
+        label = "npDominant",
+    )
+    val lyricsCardTarget = remember(dominantTarget) {
         Color(
-            red = (dominant.red * 0.94f).coerceIn(0.20f, 0.74f),
-            green = (dominant.green * 0.94f).coerceIn(0.20f, 0.74f),
-            blue = (dominant.blue * 0.94f).coerceIn(0.20f, 0.74f),
+            red = (dominantTarget.red * 0.94f).coerceIn(0.20f, 0.74f),
+            green = (dominantTarget.green * 0.94f).coerceIn(0.20f, 0.74f),
+            blue = (dominantTarget.blue * 0.94f).coerceIn(0.20f, 0.74f),
             alpha = 1f,
         )
     }
+    val lyricsCardColor by animateColorAsState(
+        targetValue = lyricsCardTarget,
+        animationSpec = tween(550),
+        label = "npLyricsBg",
+    )
+    val artScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.91f,
+        animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow),
+        label = "artBreath",
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (isPlaying) 0.40f else 0.14f,
+        animationSpec = tween(480),
+        label = "artGlow",
+    )
 
     var dragging by remember { mutableStateOf(false) }
     var dragFrac by remember { mutableFloatStateOf(0f) }
@@ -204,18 +242,28 @@ fun NowPlayingScreen(
         )
     }
 
+    val tabularStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                val dy = dragOffsetY.value.coerceAtLeast(0f)
+                translationY = dy
+                if (dy > 2f) {
+                    shape = RoundedCornerShape((dy / 14f).coerceIn(0f, 24f).dp)
+                    clip = true
+                }
+            }
             .background(Color.Black)
             .pointerInput(Unit) {
                 detectTapGestures { }
             }
             .background(
                 Brush.verticalGradient(
-                    0f to dominant.copy(alpha = 0.92f),
-                    0.38f to dominant.copy(alpha = 0.46f),
-                    0.72f to Color(0xFF0A0A0A),
+                    0f to dominant.copy(alpha = 0.90f),
+                    0.36f to dominant.copy(alpha = 0.44f),
+                    0.70f to Color(0xFF070707),
                     1f to Color.Black,
                 ),
             ),
@@ -228,60 +276,127 @@ fun NowPlayingScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 22.dp),
         ) {
-            // Header
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // Grab handle + draggable top header to pull down and dismiss
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                if (dragOffsetY.value > dismissThresholdPx) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onClose()
+                                    scope.launch { dragOffsetY.snapTo(0f) }
+                                } else {
+                                    scope.launch { dragOffsetY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch { dragOffsetY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                if (dragAmount > 0f || dragOffsetY.value > 0f) {
+                                    change.consume()
+                                    scope.launch {
+                                        dragOffsetY.snapTo((dragOffsetY.value + dragAmount).coerceAtLeast(0f))
+                                    }
+                                }
+                            },
+                        )
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                IconButton(onClick = onClose, modifier = Modifier.size(38.dp).pressScale(0.9f)) {
-                    Icon(Icons.Rounded.KeyboardArrowDown, "Minimize", tint = Color.White, modifier = Modifier.size(32.dp))
-                }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        "PLAYING FROM PLAYLIST",
-                        color = Color.White.copy(alpha = 0.72f),
-                        fontSize = 9.5.sp,
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        song.sourceLabel,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(onClick = onOpenMenu, modifier = Modifier.size(38.dp).pressScale(0.9f)) {
-                    Icon(Icons.Rounded.MoreVert, "Menu", tint = Color.White)
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(SpotifyTokens.PillShape)
+                        .background(Color.White.copy(alpha = 0.34f)),
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClose()
+                        },
+                        modifier = Modifier.size(38.dp).pressScale(0.9f),
+                    ) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, "Minimize", tint = Color.White, modifier = Modifier.size(32.dp))
+                    }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "PLAYING FROM PLAYLIST",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 9.5.sp,
+                            letterSpacing = 1.2.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            song.sourceLabel,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenMenu()
+                        },
+                        modifier = Modifier.size(38.dp).pressScale(0.9f),
+                    ) {
+                        Icon(Icons.Rounded.MoreVert, "Menu", tint = Color.White)
+                    }
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // Large square album art w/ live drag tracking, tilt & double-tap heart burst
+            // Large square album art w/ ambient glow, breathing scale, drag tracking & double-tap always-like
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f),
                 contentAlignment = Alignment.Center,
             ) {
+                Box(
+                    Modifier
+                        .fillMaxSize(0.94f)
+                        .graphicsLayer {
+                            scaleX = artScale * 1.12f
+                            scaleY = artScale * 1.12f
+                            alpha = glowAlpha
+                        }
+                        .background(
+                            Brush.radialGradient(
+                                listOf(dominant.copy(alpha = 0.85f), Color.Transparent),
+                            ),
+                        ),
+                )
                 SpotifyArtwork(
                     url = song.artworkUrl,
-                    cornerRadius = 8.dp,
+                    cornerRadius = 10.dp,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            scaleX = artScale
+                            scaleY = artScale
                             translationX = swipeOffset.value
                             rotationZ = swipeOffset.value / 70f
                             alpha = 1f - (abs(swipeOffset.value) / (size.width * 2.1f)).coerceIn(0f, 0.45f)
                         }
-                        .shadow(22.dp, RoundedCornerShape(8.dp))
+                        .shadow(24.dp, RoundedCornerShape(10.dp))
                         .pointerInput(song.id) {
                             detectTapGestures(
                                 onDoubleTap = {
-                                    onToggleLike()
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onEnsureLiked()
                                     showHeartPop = true
                                 },
                             )
@@ -290,6 +405,7 @@ fun NowPlayingScreen(
                             detectHorizontalDragGestures(
                                 onDragEnd = {
                                     if (abs(swipeOffset.value) > size.width / 4f) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         if (swipeOffset.value < 0f) onNext() else onPrevious()
                                     }
                                     scope.launch { swipeOffset.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
@@ -313,12 +429,12 @@ fun NowPlayingScreen(
                         imageVector = Icons.Rounded.Favorite,
                         contentDescription = null,
                         tint = SpotifyTokens.Green,
-                        modifier = Modifier.size(92.dp),
+                        modifier = Modifier.size(96.dp),
                     )
                 }
             }
 
-            Spacer(Modifier.height(30.dp))
+            Spacer(Modifier.height(28.dp))
 
             // Title + clickable artist + Download + Like
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -343,7 +459,13 @@ fun NowPlayingScreen(
                     )
                 }
                 if (!song.isLocal) {
-                    IconButton(onClick = onDownload, modifier = Modifier.size(38.dp).pressScale(0.9f)) {
+                    IconButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDownload()
+                        },
+                        modifier = Modifier.size(38.dp).pressScale(0.88f),
+                    ) {
                         Icon(
                             if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Outlined.DownloadForOffline,
                             "Download",
@@ -352,14 +474,28 @@ fun NowPlayingScreen(
                         )
                     }
                 }
-                val likeScale by animateFloatAsState(if (isLiked) 1.08f else 1f, spring(Spring.DampingRatioMediumBouncy), label = "likeS")
-                IconButton(onClick = onToggleLike, modifier = Modifier.size(42.dp).graphicsLayer { scaleX = likeScale; scaleY = likeScale }) {
-                    Icon(
-                        if (isLiked) Icons.Rounded.CheckCircle else Icons.Outlined.AddCircleOutline,
-                        "Like",
-                        tint = if (isLiked) SpotifyTokens.Green else Color.White,
-                        modifier = Modifier.size(28.dp),
-                    )
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleLike()
+                    },
+                    modifier = Modifier.size(42.dp).pressScale(0.86f),
+                ) {
+                    AnimatedContent(
+                        targetState = isLiked,
+                        transitionSpec = {
+                            (scaleIn(spring(Spring.DampingRatioMediumBouncy), initialScale = 0.55f) + fadeIn(tween(120))) togetherWith
+                                (scaleOut(tween(90), targetScale = 0.65f) + fadeOut(tween(90)))
+                        },
+                        label = "npLike",
+                    ) { liked ->
+                        Icon(
+                            if (liked) Icons.Rounded.CheckCircle else Icons.Outlined.AddCircleOutline,
+                            "Like",
+                            tint = if (liked) SpotifyTokens.Green else Color.White,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
                 }
             }
 
@@ -372,6 +508,7 @@ fun NowPlayingScreen(
                 onDragChange = { dragFrac = it },
                 onDragEnd = { f ->
                     dragging = false
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onSeekFraction(f)
                 },
             )
@@ -381,6 +518,7 @@ fun NowPlayingScreen(
                     color = SpotifyTokens.TextSecondary,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
+                    style = tabularStyle,
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
@@ -388,6 +526,7 @@ fun NowPlayingScreen(
                     color = SpotifyTokens.TextSecondary,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
+                    style = tabularStyle,
                 )
             }
 
@@ -399,7 +538,13 @@ fun NowPlayingScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onToggleShuffle, modifier = Modifier.pressScale(0.9f)) {
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleShuffle()
+                    },
+                    modifier = Modifier.pressScale(0.88f),
+                ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (shuffleEnabled) SpotifyTokens.Green else Color.White, modifier = Modifier.size(24.dp))
                         if (shuffleEnabled) {
@@ -408,16 +553,26 @@ fun NowPlayingScreen(
                         }
                     }
                 }
-                IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp).pressScale(0.9f)) {
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onPrevious()
+                    },
+                    modifier = Modifier.size(52.dp).pressScale(0.88f),
+                ) {
                     Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(40.dp))
                 }
                 Box(
                     Modifier
                         .size(66.dp)
+                        .shadow(10.dp, CircleShape)
                         .clip(CircleShape)
                         .background(Color.White)
-                        .pressScale(0.91f)
-                        .clickable(onClick = onPlayPause),
+                        .pressScale(0.90f)
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPlayPause()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isBuffering) {
@@ -433,11 +588,23 @@ fun NowPlayingScreen(
                         }
                     }
                 }
-                IconButton(onClick = onNext, modifier = Modifier.size(52.dp).pressScale(0.9f)) {
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNext()
+                    },
+                    modifier = Modifier.size(52.dp).pressScale(0.88f),
+                ) {
                     Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(40.dp))
                 }
                 val repeatActive = repeatMode != RepeatModeState.OFF
-                IconButton(onClick = onCycleRepeat, modifier = Modifier.pressScale(0.9f)) {
+                IconButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCycleRepeat()
+                    },
+                    modifier = Modifier.pressScale(0.88f),
+                ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
                             if (repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
@@ -457,10 +624,10 @@ fun NowPlayingScreen(
 
             // Utility bar: Equalizer · Sleep Timer · Share · Queue
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onOpenEqualizer) {
+                IconButton(onClick = onOpenEqualizer, modifier = Modifier.pressScale(0.9f)) {
                     Icon(Icons.Outlined.Equalizer, "Equalizer", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(22.dp))
                 }
-                IconButton(onClick = onOpenSleepTimer) {
+                IconButton(onClick = onOpenSleepTimer, modifier = Modifier.pressScale(0.9f)) {
                     Icon(
                         Icons.Outlined.NightlightRound,
                         "Sleep timer",
@@ -469,13 +636,13 @@ fun NowPlayingScreen(
                     )
                 }
                 if (sleepRemaining != null) {
-                    Text(sleepRemaining, color = SpotifyTokens.Green, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text(sleepRemaining, color = SpotifyTokens.Green, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, style = tabularStyle)
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = shareTrack) {
+                IconButton(onClick = shareTrack, modifier = Modifier.pressScale(0.9f)) {
                     Icon(Icons.Outlined.Share, "Share", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(20.dp))
                 }
-                IconButton(onClick = { showQueue = true }) {
+                IconButton(onClick = { showQueue = true }, modifier = Modifier.pressScale(0.9f)) {
                     Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(22.dp))
                 }
             }
@@ -523,13 +690,33 @@ fun NowPlayingScreen(
                         }
                     }
                     if (lyricsLoading) {
-                        Text("Searching synced lyrics…", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
+                        val shimmerAlpha by rememberInfiniteTransition(label = "lyrSkel").animateFloat(
+                            initialValue = 0.14f,
+                            targetValue = 0.32f,
+                            animationSpec = infiniteRepeatable(tween(720), RepeatMode.Reverse),
+                            label = "lyrSkelA",
+                        )
+                        val barColor = Color.White.copy(alpha = shimmerAlpha)
+                        listOf(0.82f, 0.94f, 0.68f, 0.76f).forEach { frac ->
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(frac)
+                                    .height(17.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(barColor),
+                            )
+                        }
                     } else {
                         preview.forEachIndexed { offset, line ->
                             val isCurrent = lyricsResult?.synced == true && (startIdx + offset == activeIdx)
+                            val lineColor by animateColorAsState(
+                                targetValue = if (isCurrent || lyricsResult?.synced == false) Color.White else Color.Black.copy(alpha = 0.56f),
+                                animationSpec = tween(220),
+                                label = "lyrPrevC",
+                            )
                             Text(
                                 text = line.text.ifBlank { "♪" },
-                                color = if (isCurrent || lyricsResult?.synced == false) Color.White else Color.Black.copy(alpha = 0.56f),
+                                color = lineColor,
                                 fontSize = 19.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 lineHeight = 25.sp,
@@ -641,8 +828,8 @@ fun NowPlayingScreen(
         // Fullscreen Synced Lyrics overlay
         AnimatedVisibility(
             visible = showFullLyrics && lyricsResult != null && lyricsResult.lines.isNotEmpty(),
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+            enter = slideInVertically(tween(260)) { it },
+            exit = slideOutVertically(tween(220)) { it },
         ) {
             lyricsResult?.let { lr ->
                 FullscreenLyrics(
@@ -701,6 +888,10 @@ fun NowPlayingScreen(
                                 Text(item.title, color = if (isCur) SpotifyTokens.Green else Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(item.artist, color = SpotifyTokens.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                            if (isCur && isPlaying) {
+                                Spacer(Modifier.width(8.dp))
+                                PlayingBars()
+                            }
                         }
                     }
                 }
@@ -725,6 +916,8 @@ private fun FullscreenLyrics(
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
+    val haptics = LocalHapticFeedback.current
+    val tabularStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
     val activeIdx = if (synced) lines.indexOfLast { it.timeMs <= positionMs + 250L }.coerceAtLeast(0) else -1
     val listState = rememberLazyListState()
     LaunchedEffect(activeIdx) {
@@ -771,9 +964,14 @@ private fun FullscreenLyrics(
         ) {
             itemsIndexed(lines) { idx, line ->
                 val isCurrent = !synced || idx == activeIdx
+                val lineColor by animateColorAsState(
+                    targetValue = if (isCurrent) Color.White else Color.Black.copy(alpha = 0.62f),
+                    animationSpec = tween(220),
+                    label = "lyrFullC",
+                )
                 Text(
                     text = line.text.ifBlank { "♪" },
-                    color = if (isCurrent) Color.White else Color.Black.copy(alpha = 0.62f),
+                    color = lineColor,
                     fontSize = if (isCurrent) 25.5.sp else 22.sp,
                     fontWeight = FontWeight.ExtraBold,
                     lineHeight = 32.sp,
@@ -781,7 +979,10 @@ private fun FullscreenLyrics(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(remember { MutableInteractionSource() }, null) {
-                            if (synced) onSeekMs(line.timeMs)
+                            if (synced) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSeekMs(line.timeMs)
+                            }
                         },
                 )
             }
@@ -791,16 +992,38 @@ private fun FullscreenLyrics(
                 fraction = if (dragging) dragFrac else liveFrac,
                 onDragStart = { dragging = true },
                 onDragChange = { dragFrac = it },
-                onDragEnd = { f -> dragging = false; onSeekFraction(f) },
+                onDragEnd = { f ->
+                    dragging = false
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSeekFraction(f)
+                },
             )
             Row(Modifier.fillMaxWidth()) {
-                Text(formatTime(positionMs), color = Color.White.copy(alpha = 0.78f), fontSize = 11.5.sp)
+                Text(
+                    formatTime(if (dragging) (dragFrac * durationMs).toLong() else positionMs),
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 11.5.sp,
+                    style = tabularStyle,
+                )
                 Spacer(Modifier.weight(1f))
-                Text(formatTime(durationMs), color = Color.White.copy(alpha = 0.78f), fontSize = 11.5.sp)
+                Text(
+                    formatTime(durationMs),
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 11.5.sp,
+                    style = tabularStyle,
+                )
             }
             Spacer(Modifier.height(6.dp))
             Box(
-                Modifier.size(58.dp).clip(CircleShape).background(Color.White).pressScale(0.92f).clickable(onClick = onPlayPause),
+                Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .pressScale(0.90f)
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onPlayPause()
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 AnimatedPlayIcon(isPlaying) { playing ->

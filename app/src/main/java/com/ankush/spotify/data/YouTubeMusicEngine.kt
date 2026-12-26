@@ -425,6 +425,50 @@ class YouTubeMusicEngine {
             .replace("=s176-", "=s544-")
     }
 
+    suspend fun loadSongById(videoId: String): Song? = withContext(Dispatchers.IO) {
+        runCatching {
+            val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl(videoId))
+            val thumb = info.thumbnails.maxByOrNull { it.height }?.url
+                ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+            Song(
+                id = videoId,
+                title = (info.name ?: "Unknown Title").trim(),
+                artist = (info.uploaderName ?: "Unknown Artist").removeSuffix(" - Topic").trim(),
+                artworkUrl = upscaleThumb(thumb),
+                durationMs = (info.duration.takeIf { it > 0 } ?: 0L) * 1000L,
+                sourceLabel = "YouTube Link",
+                isLocal = false,
+            )
+        }.getOrNull()
+    }
+
+    suspend fun loadPlaylistDetails(playlistId: String, rawUrl: String? = null): Pair<BrowseItem, List<Song>>? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val targetUrl = rawUrl?.takeIf { it.isNotBlank() }
+                    ?: "https://www.youtube.com/playlist?list=$playlistId"
+                val info = PlaylistInfo.getInfo(ServiceList.YouTube, targetUrl)
+                val title = (info.name ?: "Imported Playlist").trim()
+                val songs = info.relatedItems.filterIsInstance<StreamInfoItem>()
+                    .mapNotNull { it.toSong(title) }
+                val art = info.thumbnails.maxByOrNull { it.height }?.url?.let(::upscaleThumb)
+                    ?: songs.firstOrNull()?.artworkUrl
+                val item = BrowseItem(
+                    id = playlistId,
+                    title = title,
+                    subtitle = listOfNotNull(
+                        "Playlist",
+                        info.uploaderName?.takeIf { it.isNotBlank() },
+                        "${songs.size} songs",
+                    ).joinToString(" • "),
+                    artworkUrl = art,
+                    type = BrowseType.PLAYLIST,
+                    url = targetUrl,
+                )
+                item to songs
+            }.getOrNull()
+        }
+
     private fun extractExpiryMs(url: String): Long? {
         return runCatching {
             val exp = Uri.parse(url).getQueryParameter("expire")?.toLongOrNull() ?: return null
@@ -432,8 +476,53 @@ class YouTubeMusicEngine {
         }.getOrNull()
     }
 
+    sealed class ParsedYouTubeLink {
+        data class Video(val videoId: String, val playlistId: String? = null, val url: String) : ParsedYouTubeLink()
+        data class Playlist(val playlistId: String, val url: String) : ParsedYouTubeLink()
+        data class Artist(val channelId: String, val url: String) : ParsedYouTubeLink()
+    }
+
     companion object {
+        private val URL_REGEX = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+
         fun watchUrl(videoId: String): String = "https://www.youtube.com/watch?v=$videoId"
+
+        fun isYouTubeUrl(raw: String?): Boolean = parseYouTubeLink(raw) != null
+
+        fun parseYouTubeLink(raw: String?): ParsedYouTubeLink? {
+            if (raw.isNullOrBlank()) return null
+            val candidate = URL_REGEX.find(raw)?.value?.trimEnd('.', ',', ';', ')') ?: raw.trim()
+            val normalized = if (candidate.startsWith("http://", true) || candidate.startsWith("https://", true)) {
+                candidate
+            } else if (candidate.contains("youtube.com", true) || candidate.contains("youtu.be", true)) {
+                "https://$candidate"
+            } else {
+                return null
+            }
+
+            val uri = runCatching { Uri.parse(normalized) }.getOrNull() ?: return null
+            val host = uri.host?.lowercase().orEmpty()
+            if (!host.contains("youtube.com") && !host.contains("youtu.be")) return null
+
+            val listId = uri.getQueryParameter("list")?.takeIf { it.isNotBlank() }
+            val videoId = extractVideoId(normalized)
+            val path = uri.path.orEmpty()
+
+            return when {
+                !videoId.isNullOrBlank() -> ParsedYouTubeLink.Video(videoId, listId, normalized)
+                path.contains("/playlist") && !listId.isNullOrBlank() -> ParsedYouTubeLink.Playlist(listId, normalized)
+                !listId.isNullOrBlank() -> ParsedYouTubeLink.Playlist(listId, "https://www.youtube.com/playlist?list=$listId")
+                path.contains("/channel/") -> {
+                    val cid = path.substringAfter("/channel/").substringBefore("/").takeIf { it.isNotBlank() } ?: return null
+                    ParsedYouTubeLink.Artist(cid, normalized)
+                }
+                path.startsWith("/@") -> {
+                    val handle = path.substringAfter("/").substringBefore("/").takeIf { it.isNotBlank() } ?: return null
+                    ParsedYouTubeLink.Artist(handle, normalized)
+                }
+                else -> null
+            }
+        }
 
         fun extractVideoId(url: String?): String? {
             if (url.isNullOrBlank()) return null
@@ -445,6 +534,8 @@ class YouTubeMusicEngine {
             val segs = uri.pathSegments
             val shortsIdx = segs.indexOf("shorts")
             if (shortsIdx >= 0 && shortsIdx + 1 < segs.size) return segs[shortsIdx + 1]
+            val liveIdx = segs.indexOf("live")
+            if (liveIdx >= 0 && liveIdx + 1 < segs.size) return segs[liveIdx + 1]
             return null
         }
 

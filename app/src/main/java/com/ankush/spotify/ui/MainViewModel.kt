@@ -479,6 +479,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun submitSearch(query: String = _searchQuery.value) {
         val q = query.trim()
         if (q.isEmpty()) return
+        if (com.ankush.spotify.data.YouTubeMusicEngine.isYouTubeUrl(q)) {
+            openYouTubeLink(q, importPlaylist = false)
+            return
+        }
         _searchQuery.value = q
         _searchSuggestions.value = emptyList()
         viewModelScope.launch {
@@ -488,6 +492,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _searchResults.value = runCatching { engine.search(q, _searchFilter.value) }.getOrDefault(emptyList())
             _searchLoading.value = false
         }
+    }
+
+    fun openYouTubeLink(rawInput: String, importPlaylist: Boolean = false) {
+        val parsed = com.ankush.spotify.data.YouTubeMusicEngine.parseYouTubeLink(rawInput)
+        if (parsed == null) {
+            showNotice("Invalid YouTube / YouTube Music link")
+            return
+        }
+        viewModelScope.launch {
+            when (parsed) {
+                is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Video -> {
+                    showNotice("Loading song from link…")
+                    val song = engine.loadSongById(parsed.videoId)
+                    if (song != null) {
+                        playSingleAndRadio(song, "YouTube Music Link")
+                        _showPlayer.value = true
+                        _searchQuery.value = ""
+                    } else {
+                        showNotice("Could not load song from link")
+                    }
+                }
+                is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Playlist -> {
+                    showNotice(if (importPlaylist) "Importing playlist…" else "Opening playlist…")
+                    val loaded = engine.loadPlaylistDetails(parsed.playlistId, parsed.url)
+                    if (loaded == null || loaded.second.isEmpty()) {
+                        showNotice("Could not load playlist (check link or privacy)")
+                        return@launch
+                    }
+                    val (item, tracks) = loaded
+                    if (importPlaylist) {
+                        val plId = withContext(Dispatchers.IO) {
+                            val id = db.createPlaylist(item.title, "Imported from YouTube Music")
+                            tracks.forEach { db.addSongToPlaylist(id, it) }
+                            id
+                        }
+                        refreshLibraryState()
+                        _searchQuery.value = ""
+                        showNotice("Imported \"${item.title}\" (${tracks.size} songs)")
+                        openDetail(DetailTarget.UserPlaylist(plId, item.title))
+                    } else {
+                        _searchQuery.value = ""
+                        openDetail(DetailTarget.RemoteCollection(item))
+                    }
+                }
+                is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Artist -> {
+                    val artistItem = BrowseItem(
+                        id = parsed.channelId,
+                        title = "Artist",
+                        subtitle = "Artist",
+                        type = BrowseType.ARTIST,
+                        url = parsed.url,
+                    )
+                    _searchQuery.value = ""
+                    openDetail(DetailTarget.RemoteCollection(artistItem))
+                }
+            }
+        }
+    }
+
+    fun ensureLiked(song: Song) {
+        if (song.id in _likedIds.value) return
+        toggleLike(song)
     }
 
     fun removeRecentSearch(query: String) {

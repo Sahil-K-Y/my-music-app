@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.NightlightRound
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +60,7 @@ fun SettingsScreen(
     sleepRemaining: String?,
     bottomPadding: Dp,
     onBack: () -> Unit,
+    onOpenLinkDialog: () -> Unit,
     onCycleQuality: () -> Unit,
     onToggleAutoplay: (Boolean) -> Unit,
     onOpenSpeed: () -> Unit,
@@ -108,6 +110,7 @@ fun SettingsScreen(
             }
 
             item {
+                SheetRow(Icons.Rounded.Link, "Open / import YouTube Music link", "Play song URL or import playlist into Library", SpotifyTokens.Green) { onOpenLinkDialog() }
                 SheetRow(Icons.Outlined.GraphicEq, "Audio quality", "${quality.label} (tap to cycle)") { onCycleQuality() }
                 SheetRow(Icons.Outlined.Speed, "Playback speed", "${"%.2f".format(speed).trimEnd('0').trimEnd('.')}x") { onOpenSpeed() }
                 Row(

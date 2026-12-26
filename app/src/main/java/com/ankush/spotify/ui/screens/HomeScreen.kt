@@ -1,5 +1,7 @@
 package com.ankush.spotify.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -29,12 +32,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +87,17 @@ fun HomeScreen(
     onCollectionClick: (BrowseItem) -> Unit,
     onSongMenu: (Song) -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
+    val headerScrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 36 }
+    }
+    val headerBg by animateColorAsState(
+        targetValue = if (headerScrolled) Color(0xEC000000) else Color.Transparent,
+        animationSpec = tween(220),
+        label = "homeHeaderBg",
+    )
+
     val quickItems = remember(history, shelves) {
         val out = mutableListOf<Song>()
         val seen = mutableSetOf<String>()
@@ -93,19 +111,20 @@ fun HomeScreen(
     }
     val topArt = quickItems.firstOrNull()?.artworkUrl
         ?: shelves.firstOrNull { it.songs.isNotEmpty() }?.songs?.firstOrNull()?.artworkUrl
-    val topTint = rememberDominantColor(topArt, fallback = Color(0xFF1F3B2B))
+    val rawTint = rememberDominantColor(topArt, fallback = Color(0xFF1A3A28))
+    val topTint by animateColorAsState(targetValue = rawTint, animationSpec = tween(600), label = "homeTopTint")
 
     Box(Modifier.fillMaxSize().background(SpotifyTokens.Bg)) {
-        // Authentic multi-stop ambient color wash at top of Home
+        // Smooth ambient wash that blends seamlessly into pure AMOLED #000000
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(290.dp)
+                .height(310.dp)
                 .background(
                     Brush.verticalGradient(
-                        0f to topTint.copy(alpha = 0.68f),
-                        0.42f to topTint.copy(alpha = 0.22f),
-                        0.85f to topTint.copy(alpha = 0.04f),
+                        0f to topTint.copy(alpha = 0.65f),
+                        0.40f to topTint.copy(alpha = 0.20f),
+                        0.82f to Color(0xFF000000).copy(alpha = 0.0f),
                         1f to Color.Transparent,
                     ),
                 ),
@@ -117,45 +136,13 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = bottomPadding + 22.dp),
+                contentPadding = PaddingValues(top = 64.dp, bottom = bottomPadding + 24.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                item(key = "header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .padding(top = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Spacer(Modifier.width(SpotifyTokens.Gutter))
-                        AppAvatar(size = 33.dp, onClick = onAvatarClick)
-                        Spacer(Modifier.width(10.dp))
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(end = SpotifyTokens.Gutter),
-                        ) {
-                            items(HomeChips) { chip ->
-                                val selected = chip == selectedChip
-                                Box(
-                                    modifier = Modifier
-                                        .clip(SpotifyTokens.PillShape)
-                                        .background(if (selected) SpotifyTokens.Green else SpotifyTokens.Card.copy(alpha = 0.92f))
-                                        .pressScale(0.94f)
-                                        .clickable { onChipSelect(chip) }
-                                        .padding(horizontal = 15.dp, vertical = 7.5.dp),
-                                ) {
-                                    Text(
-                                        text = chip,
-                                        color = if (selected) Color.Black else Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                item(key = "top-spacer") {
+                    Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(2.dp))
                 }
 
                 if (quickItems.isNotEmpty()) {
@@ -172,15 +159,23 @@ fun HomeScreen(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(58.dp)
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(SpotifyTokens.Card.copy(alpha = 0.90f))
-                                                .pressScale(0.96f)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(Color(0xFF212121), Color(0xFF1A1A1A)),
+                                                    ),
+                                                )
+                                                .pressScale(0.95f)
                                                 .combinedClickable(
                                                     onClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         val idx = quickItems.indexOf(song).coerceAtLeast(0)
                                                         onSongClick(quickItems, idx, "Quick Picks")
                                                     },
-                                                    onLongClick = { onSongMenu(song) },
+                                                    onLongClick = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        onSongMenu(song)
+                                                    },
                                                 ),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
@@ -193,10 +188,10 @@ fun HomeScreen(
                                                 maxLines = 2,
                                                 lineHeight = 15.sp,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                                                modifier = Modifier.weight(1f).padding(horizontal = 9.dp),
                                             )
                                             if (isCur && isPlaying) {
-                                                PlayingBars(modifier = Modifier.padding(end = 8.dp))
+                                                PlayingBars(modifier = Modifier.padding(end = 9.dp))
                                             }
                                         }
                                     }
@@ -282,12 +277,20 @@ fun HomeScreen(
                                     ) {
                                         Box(Modifier.size(154.dp).clip(RoundedCornerShape(6.dp))) {
                                             SpotifyArtwork(col.artworkUrl, cornerRadius = 6.dp, modifier = Modifier.fillMaxSize())
-                                            // Signature Spotify editorial mix accent bar along bottom edge
                                             Box(
                                                 Modifier
                                                     .align(Alignment.BottomCenter)
                                                     .fillMaxWidth()
                                                     .height(5.dp)
+                                                    .background(stripe),
+                                            )
+                                            // Signature minimal Spotify-style green corner mark on editorial mixes
+                                            Box(
+                                                Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(8.dp)
+                                                    .size(8.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
                                                     .background(stripe),
                                             )
                                         }
@@ -309,10 +312,14 @@ fun HomeScreen(
                                             .pressScale(0.95f)
                                             .combinedClickable(
                                                 onClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     val idx = shelf.songs.indexOf(song).coerceAtLeast(0)
                                                     onSongClick(shelf.songs, idx, shelf.title)
                                                 },
-                                                onLongClick = { onSongMenu(song) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    onSongMenu(song)
+                                                },
                                             ),
                                     ) {
                                         SpotifyArtwork(
@@ -340,6 +347,56 @@ fun HomeScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Sticky Spotify Home header ([Avatar] + filter chips) pinned cleanly over scroll
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(headerBg)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Spacer(Modifier.width(SpotifyTokens.Gutter))
+            AppAvatar(size = 33.dp, onClick = onAvatarClick)
+            Spacer(Modifier.width(10.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(end = SpotifyTokens.Gutter),
+            ) {
+                items(HomeChips) { chip ->
+                    val selected = chip == selectedChip
+                    val chipBg by animateColorAsState(
+                        if (selected) SpotifyTokens.Green else Color(0xFF232323).copy(alpha = 0.94f),
+                        tween(180),
+                        label = "chipBg",
+                    )
+                    val chipFg by animateColorAsState(
+                        if (selected) Color.Black else Color.White,
+                        tween(180),
+                        label = "chipFg",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(SpotifyTokens.PillShape)
+                            .background(chipBg)
+                            .pressScale(0.93f)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onChipSelect(chip)
+                            }
+                            .padding(horizontal = 15.dp, vertical = 7.5.dp),
+                    ) {
+                        Text(
+                            text = chip,
+                            color = chipFg,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }

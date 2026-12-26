@@ -72,12 +72,15 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -118,8 +121,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -476,30 +482,42 @@ fun SpotifyMiniPlayer(
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalHapticFeedback.current
     val dominant = rememberDominantColor(song.artworkUrl, fallback = Color(0xFF282828))
     val containerColor by animateColorAsState(
         targetValue = Color(
-            red = dominant.red * 0.72f,
-            green = dominant.green * 0.72f,
-            blue = dominant.blue * 0.72f,
+            red = (dominant.red * 0.66f).coerceIn(0.06f, 0.72f),
+            green = (dominant.green * 0.66f).coerceIn(0.06f, 0.72f),
+            blue = (dominant.blue * 0.66f).coerceIn(0.06f, 0.72f),
             alpha = 1f,
         ),
-        animationSpec = tween(360),
+        animationSpec = tween(420),
         label = "miniBg",
     )
+    val smoothProgress = remember(song.id) { Animatable(progress.coerceIn(0f, 1f)) }
+    androidx.compose.runtime.LaunchedEffect(progress, song.id) {
+        val target = progress.coerceIn(0f, 1f)
+        if (target < smoothProgress.value - 0.02f || abs(target - smoothProgress.value) > 0.12f) {
+            smoothProgress.snapTo(target)
+        } else {
+            smoothProgress.animateTo(target, tween(240, easing = LinearEasing))
+        }
+    }
     val swipeOffset = remember(song.id) { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
     Column(
         modifier = modifier
             .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(containerColor)
+            .border(0.5.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(8.dp))
             .clickable(onClick = onExpand)
             .pointerInput(song.id) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
                         if (abs(swipeOffset.value) > size.width * 0.22f) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (swipeOffset.value < 0f) onNext() else onPrevious()
                         }
                         scope.launch { swipeOffset.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }
@@ -522,14 +540,17 @@ fun SpotifyMiniPlayer(
         ) {
             SpotifyArtwork(
                 url = song.artworkUrl,
-                cornerRadius = 4.dp,
+                cornerRadius = 5.dp,
                 modifier = Modifier.size(42.dp),
             )
             Spacer(Modifier.width(10.dp))
             Column(
                 Modifier
                     .weight(1f)
-                    .graphicsLayer { translationX = swipeOffset.value * 0.45f },
+                    .graphicsLayer {
+                        translationX = swipeOffset.value * 0.45f
+                        alpha = 1f - (abs(swipeOffset.value) / 360f).coerceIn(0f, 0.45f)
+                    },
             ) {
                 Text(
                     text = song.title,
@@ -547,18 +568,45 @@ fun SpotifyMiniPlayer(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onOpenEq, modifier = Modifier.size(36.dp)) {
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenEq()
+                },
+                modifier = Modifier.size(36.dp).pressScale(0.88f),
+            ) {
                 Icon(Icons.Outlined.Equalizer, "Audio EQ", tint = Color.White.copy(alpha = 0.9f), modifier = Modifier.size(20.dp))
             }
-            IconButton(onClick = onToggleLike, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = if (isLiked) Icons.Rounded.CheckCircle else Icons.Outlined.AddCircleOutline,
-                    contentDescription = "Like",
-                    tint = if (isLiked) SpotifyTokens.Green else Color.White,
-                    modifier = Modifier.size(22.dp),
-                )
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onToggleLike()
+                },
+                modifier = Modifier.size(36.dp).pressScale(0.86f),
+            ) {
+                AnimatedContent(
+                    targetState = isLiked,
+                    transitionSpec = {
+                        (scaleIn(spring(Spring.DampingRatioMediumBouncy), initialScale = 0.55f) + fadeIn(tween(120))) togetherWith
+                            (scaleOut(tween(90), targetScale = 0.65f) + fadeOut(tween(90)))
+                    },
+                    label = "miniLike",
+                ) { liked ->
+                    Icon(
+                        imageVector = if (liked) Icons.Rounded.CheckCircle else Icons.Outlined.AddCircleOutline,
+                        contentDescription = "Like",
+                        tint = if (liked) SpotifyTokens.Green else Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
-            IconButton(onClick = onPlayPause, modifier = Modifier.size(40.dp).pressScale(0.9f)) {
+            IconButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onPlayPause()
+                },
+                modifier = Modifier.size(40.dp).pressScale(0.88f),
+            ) {
                 if (isBuffering) {
                     CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                 } else {
@@ -579,9 +627,9 @@ fun SpotifyMiniPlayer(
                 .padding(horizontal = 8.dp)
                 .height(2.dp),
         ) {
-            val frac = progress.coerceIn(0f, 1f)
+            val frac = smoothProgress.value.coerceIn(0f, 1f)
             val r = CornerRadius(size.height / 2f, size.height / 2f)
-            drawRoundRect(color = Color.White.copy(alpha = 0.24f), cornerRadius = r)
+            drawRoundRect(color = Color.White.copy(alpha = 0.22f), cornerRadius = r)
             if (frac > 0f) {
                 drawRoundRect(color = Color.White, size = Size(size.width * frac, size.height), cornerRadius = r)
             }
@@ -638,16 +686,35 @@ private fun NavItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val tint by animateColorAsState(if (selected) Color.White else SpotifyTokens.TextSecondary, tween(140), label = "nav")
+    val haptics = LocalHapticFeedback.current
+    val tint by animateColorAsState(if (selected) Color.White else SpotifyTokens.TextSecondary, tween(160), label = "nav")
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 1f,
+        animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
+        label = "navScale",
+    )
     Column(
         modifier = modifier
-            .pressScale(0.92f)
-            .clickable(remember { MutableInteractionSource() }, null, onClick = onClick)
+            .pressScale(0.90f)
+            .clickable(remember { MutableInteractionSource() }, null) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(25.dp))
+        Icon(
+            icon,
+            label,
+            tint = tint,
+            modifier = Modifier
+                .size(25.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                },
+        )
         Text(
             text = label,
             color = tint,
@@ -663,6 +730,7 @@ private fun NavItem(
 fun ProfileDrawer(
     visible: Boolean,
     onDismiss: () -> Unit,
+    onOpenLink: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenLocalFiles: () -> Unit,
@@ -671,15 +739,19 @@ fun ProfileDrawer(
 ) {
     BackHandler(enabled = visible, onBack = onDismiss)
     Box(Modifier.fillMaxSize()) {
-        AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(visible, enter = fadeIn(tween(200)), exit = fadeOut(tween(180))) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f))
+                    .background(Color.Black.copy(alpha = 0.68f))
                     .clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss),
             )
         }
-        AnimatedVisibility(visible, enter = slideInHorizontally { -it }, exit = slideOutHorizontally { -it }) {
+        AnimatedVisibility(
+            visible,
+            enter = slideInHorizontally(tween(240, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -it },
+            exit = slideOutHorizontally(tween(200, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { -it },
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
@@ -701,6 +773,7 @@ fun ProfileDrawer(
                 }
                 HorizontalDivider(color = SpotifyTokens.Divider)
                 Spacer(Modifier.height(8.dp))
+                SheetRow(Icons.Rounded.Link, "Open YouTube Music link", "Play song or import playlist", SpotifyTokens.Green) { onDismiss(); onOpenLink() }
                 SheetRow(Icons.Outlined.History, "Recents", "Your listening history") { onDismiss(); onOpenHistory() }
                 SheetRow(Icons.Outlined.DownloadForOffline, "Downloads", "Saved offline songs") { onDismiss(); onOpenDownloads() }
                 SheetRow(Icons.Outlined.FolderOpen, "Local files", "Audio stored on this phone") { onDismiss(); onOpenLocalFiles() }
@@ -716,6 +789,7 @@ fun ProfileDrawer(
 fun CreateSheet(
     onDismiss: () -> Unit,
     onCreatePlaylist: () -> Unit,
+    onOpenLink: () -> Unit,
     onOpenLocalFiles: () -> Unit,
     onOpenDownloads: () -> Unit,
 ) {
@@ -735,6 +809,9 @@ fun CreateSheet(
             )
             SheetRow(Icons.AutoMirrored.Rounded.PlaylistAdd, "Playlist", "Build a playlist with songs") {
                 onDismiss(); onCreatePlaylist()
+            }
+            SheetRow(Icons.Rounded.Link, "Import from YouTube Music", "Paste a song, playlist, or artist link", SpotifyTokens.Green) {
+                onDismiss(); onOpenLink()
             }
             SheetRow(Icons.Outlined.DownloadForOffline, "Downloads", "Listen offline without internet") {
                 onDismiss(); onOpenDownloads()
@@ -1061,3 +1138,132 @@ fun SheetRow(
         }
     }
 }
+
+@Composable
+fun YouTubeLinkDialog(
+    onDismiss: () -> Unit,
+    onOpenSongOrPlaylist: (String, Boolean) -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    val haptics = LocalHapticFeedback.current
+    var urlText by remember { mutableStateOf("") }
+    val parsed = remember(urlText) { com.ankush.spotify.data.YouTubeMusicEngine.parseYouTubeLink(urlText) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SpotifyTokens.Sheet,
+        titleContentColor = Color.White,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Link, null, tint = SpotifyTokens.Green, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("YouTube Music link", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Paste a YouTube or YouTube Music song, playlist, or artist link to play it directly or import it to Your Library.",
+                    color = SpotifyTokens.TextSecondary,
+                    fontSize = 13.sp,
+                )
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = { urlText = it },
+                    placeholder = { Text("https://music.youtube.com/watch?v=...", color = SpotifyTokens.TextMuted, fontSize = 13.sp) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = SpotifyTokens.Green,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = SpotifyTokens.Green,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier
+                            .clip(SpotifyTokens.PillShape)
+                            .background(SpotifyTokens.Card)
+                            .border(0.5.dp, Color.White.copy(alpha = 0.14f), SpotifyTokens.PillShape)
+                            .pressScale(0.93f)
+                            .clickable {
+                                val clip = clipboard.getText()?.text?.trim().orEmpty()
+                                if (clip.isNotEmpty()) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    urlText = clip
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Paste", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (parsed != null) {
+                        val badge = when (parsed) {
+                            is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Video -> "Song detected"
+                            is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Playlist -> "Playlist detected"
+                            is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Artist -> "Artist detected"
+                        }
+                        Box(
+                            Modifier
+                                .clip(SpotifyTokens.PillShape)
+                                .background(Color(0xFF0E1D13))
+                                .border(0.6.dp, SpotifyTokens.Green.copy(alpha = 0.65f), SpotifyTokens.PillShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(badge, color = SpotifyTokens.Green, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                if (parsed is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Playlist) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(SpotifyTokens.PillShape)
+                            .border(1.dp, SpotifyTokens.Green, SpotifyTokens.PillShape)
+                            .pressScale(0.96f)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenSongOrPlaylist(urlText, true)
+                                onDismiss()
+                            }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Import Playlist to Library", color = SpotifyTokens.Green, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = parsed != null,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenSongOrPlaylist(urlText, false)
+                    onDismiss()
+                },
+            ) {
+                Text(
+                    if (parsed is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Video) "Play" else "Open",
+                    color = if (parsed != null) SpotifyTokens.Green else SpotifyTokens.TextMuted,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = SpotifyTokens.TextSecondary)
+            }
+        },
+    )
+}
+
