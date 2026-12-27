@@ -39,11 +39,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v4.0.0 >/dev/null 2>&1; then
-            gh release upload v4.0.0 release-assets/*.apk --clobber
+          if gh release view v5.0.0 >/dev/null 2>&1; then
+            gh release upload v5.0.0 release-assets/*.apk --clobber
           else
-            gh release create v4.0.0 release-assets/*.apk \
+            gh release create v5.0.0 release-assets/*.apk \
               --target main \
-              --title "Spotify v4.0.0" \
-              --notes "Standalone Spotify-styled AMOLED build (com.ankush.spotify, arm64-v8a, R8-optimized) with full engine (InnerTubeX + QuackJS + NewPipe v0.26.3, YouTube Music account/channel sync & history reporting, Spotify Web Player GraphQL library sync, bundled offline Automix/Karaoke ONNX models, FFmpeg AC-4/ALAC/Atmos decoder, multi-source synced lyrics, equalizer, offline downloads). All external BitChord updaters, telemetry pings, servers, and branding links removed."
+              --title "Spotify v5.0.0" \
+              --notes "100% redesigned Spotify Android AMOLED UI (com.ankush.spotify, arm64-v8a, R8-optimized) powered by the full backend engine (InnerTubeX + QuackJS + NewPipe v0.26.3, YouTube Music account/channel sync & history reporting, Spotify Web Player GraphQL library sync, bundled offline Automix/Karaoke ONNX models, FFmpeg decoder, multi-source synced lyrics, equalizer, offline downloads). Completely replaced Apple Music/Liquid Glass UI with authentic Spotify Home, Search (white bar + rotated Browse All art), Your Library (Liked Songs gradient + Spotify sync), Playlist/Album/Artist pages, Now Playing (vertical color wash + inline scrollable Lyrics Card + pure black AOD clock mode), Account Drawer, and Settings. Zero BitChord runtime links, updaters, or telemetry."
           fi
