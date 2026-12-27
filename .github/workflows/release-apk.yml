@@ -30,8 +30,9 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
+          ls -lh app/build/outputs/apk/prod/release/
           mkdir -p release-assets
-          cp app/build/outputs/apk/prod/release/app-arm64-v8a-release.apk release-assets/Spotify-arm64-v8a.apk
+          cp app/build/outputs/apk/prod/release/*arm64-v8a*.apk release-assets/Spotify-arm64-v8a.apk
           ls -lh release-assets/Spotify-arm64-v8a.apk
 
       - name: Publish GitHub Release
