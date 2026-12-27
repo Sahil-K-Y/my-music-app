@@ -25,23 +25,24 @@ jobs:
 
       - run: chmod +x gradlew
 
-      - name: Assemble R8 Release APK (arm64-v8a)
-        run: ./gradlew :app:assembleRelease --no-daemon
+      - name: Assemble Standalone Release APK (arm64-v8a)
+        run: ./gradlew :app:assembleProdRelease --no-daemon
 
       - name: Prepare Release Asset
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk release-assets/Spotify-arm64-v8a.apk
+          cp app/build/outputs/apk/prod/release/app-arm64-v8a-release.apk release-assets/Spotify-arm64-v8a.apk
+          ls -lh release-assets/Spotify-arm64-v8a.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v3.0.0 >/dev/null 2>&1; then
-            gh release upload v3.0.0 release-assets/*.apk --clobber
+          if gh release view v4.0.0 >/dev/null 2>&1; then
+            gh release upload v4.0.0 release-assets/*.apk --clobber
           else
-            gh release create v3.0.0 release-assets/*.apk \
+            gh release create v4.0.0 release-assets/*.apk \
               --target main \
-              --title "Spotify v3.0.0" \
-              --notes "Complete ground-up rebuild (zero BitChord code/fork) with InnerTubeX + QuackJS pure-Kotlin cipher solver, NewPipe v0.26.3 failsafe, client-matched googlevideo headers & range chunking, live YouTube Music session/brand-channel auth, PlaybackTracker history reporting, real Spotify Web Player token & GraphQL library sync (playlists + Liked Songs played ad-free via YouTube Music), multi-source synced lyrics, offline downloads, R8-optimized 90 Hz Compose performance, AOD OLED mode, and authentic AMOLED Spotify UI."
+              --title "Spotify v4.0.0" \
+              --notes "Standalone Spotify-styled AMOLED build (com.ankush.spotify, arm64-v8a, R8-optimized) with full engine (InnerTubeX + QuackJS + NewPipe v0.26.3, YouTube Music account/channel sync & history reporting, Spotify Web Player GraphQL library sync, bundled offline Automix/Karaoke ONNX models, FFmpeg AC-4/ALAC/Atmos decoder, multi-source synced lyrics, equalizer, offline downloads). All external BitChord updaters, telemetry pings, servers, and branding links removed."
           fi
