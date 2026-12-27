@@ -3,10 +3,12 @@ package com.music.bitchord.spotifyui
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -14,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,29 +39,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Bedtime
-import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloseFullscreen
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -73,11 +62,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +79,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
+import com.music.bitchord.R
 import com.music.bitchord.data.lyrics.LyricLine
 import com.music.bitchord.data.model.PLAYER_ART_PX
 import com.music.bitchord.data.model.Song
@@ -98,11 +92,12 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * 100% authentic Spotify Android AMOLED Now Playing screen:
- * - Pure opaque #000000 base + subtle vertical dominant-color wash (NO mesh blobs, NO Liquid Glass!)
- * - Scrollable layout with large rounded square cover, bold title, green check toggle,
- *   slim white seekbar, BIG white circular play/pause button, and solid palette-tinted Lyrics Card right below
- * - Fullscreen synced Lyrics overlay + burn-in-safe pure black AOD clock mode (Moon icon)
+ * Authentic Spotify Android AMOLED Now Playing screen:
+ * - Genuine SpotifyMixTitle & SpotifyMixUI fonts
+ * - Custom Spotify vector icons (down, dots, add/added, shuffle, prev, play/pause, next, repeat, devices, share)
+ * - Pixel-thin 3.dp custom Canvas scrubber with crisp solid white circle thumb (zero Material3 Slider gaps)
+ * - Pure opaque #000000 AMOLED base + vertical dominant-color wash
+ * - Inline scrollable palette-tinted Lyrics Card + fullscreen synced lyrics + burn-in-safe pure black AOD mode
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -130,7 +125,7 @@ fun SpotifyNowPlayingScreen(
 ) {
     val song = playerState.song ?: return
     val baseColor = rememberSpArtworkColor(song.thumbnailUrl, fallback = Color(0xFF282828))
-    val lyricsCardColor = remember(baseColor) { lerp(baseColor, Color(0xFF1A1A1A), 0.20f) }
+    val lyricsCardColor = remember(baseColor) { lerp(baseColor, Color(0xFF1A1A1A), 0.16f) }
 
     var showFullscreenLyrics by remember { mutableStateOf(false) }
     var aodActive by remember { mutableStateOf(aodModeInitial) }
@@ -157,15 +152,15 @@ fun SpotifyNowPlayingScreen(
             .background(SpColors.Background)
             .offset { IntOffset(0, dragDownY.roundToInt().coerceAtLeast(0)) },
     ) {
-        // Pure vertical Spotify dominant-color gradient fading into true #000000 AMOLED black
+        // Full-bleed vertical Spotify dominant-color gradient fading into true #000000 AMOLED black
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to baseColor.copy(alpha = 0.88f),
-                        0.48f to baseColor.copy(alpha = 0.34f),
-                        0.82f to SpColors.Background,
+                        0f to baseColor.copy(alpha = 0.92f),
+                        0.46f to baseColor.copy(alpha = 0.36f),
+                        0.80f to SpColors.Background,
                         1f to SpColors.Background,
                     ),
                 ),
@@ -178,7 +173,7 @@ fun SpotifyNowPlayingScreen(
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = 32.dp),
         ) {
-            // Top bar: down arrow, "PLAYING FROM ...", Moon (AOD), Menu
+            // Top bar: Spotify down arrow, "PLAYING FROM ...", Moon (AOD), Spotify dots menu
             item(key = "topbar") {
                 Row(
                     modifier = Modifier
@@ -193,15 +188,15 @@ fun SpotifyNowPlayingScreen(
                                 onDragCancel = { dragDownY = 0f },
                             )
                         }
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
                         Icon(
-                            Icons.Rounded.KeyboardArrowDown,
+                            painter = painterResource(R.drawable.sp_ic_down),
                             contentDescription = "Minimize",
                             tint = SpColors.White,
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                     Column(
@@ -211,37 +206,37 @@ fun SpotifyNowPlayingScreen(
                         Text(
                             text = "PLAYING FROM",
                             color = SpColors.White.copy(alpha = 0.72f),
-                            fontFamily = FigtreeFamily,
-                            fontWeight = FontWeight.Medium,
+                            fontFamily = SpotifyMixFamily,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 10.sp,
-                            letterSpacing = 1.0.sp,
+                            letterSpacing = 1.1.sp,
                         )
                         Text(
                             text = song.playbackSource?.takeIf { it.isNotBlank() }
                                 ?: song.albumName?.takeIf { it.isNotBlank() }
                                 ?: "Spotify",
                             color = SpColors.White,
-                            fontFamily = FigtreeFamily,
+                            fontFamily = SpotifyMixFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = { aodActive = true }) {
+                    IconButton(onClick = { aodActive = true }, modifier = Modifier.size(38.dp)) {
                         Icon(
                             Icons.Outlined.Bedtime,
                             contentDescription = "Always On Display mode",
                             tint = SpColors.White,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    IconButton(onClick = { onOpenMenu(song) }) {
+                    IconButton(onClick = { onOpenMenu(song) }, modifier = Modifier.size(38.dp)) {
                         Icon(
-                            Icons.Rounded.MoreVert,
+                            painter = painterResource(R.drawable.sp_ic_dots),
                             contentDescription = "More options",
                             tint = SpColors.White,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -253,9 +248,9 @@ fun SpotifyNowPlayingScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 18.dp)
+                        .padding(horizontal = 24.dp, vertical = 22.dp)
                         .aspectRatio(1f)
-                        .shadow(24.dp, RoundedCornerShape(8.dp))
+                        .shadow(28.dp, RoundedCornerShape(8.dp))
                         .clip(RoundedCornerShape(8.dp))
                         .pointerInput(song.videoId) {
                             detectHorizontalDragGestures(
@@ -288,7 +283,7 @@ fun SpotifyNowPlayingScreen(
                         cornerRadius = 8.dp,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    androidx.compose.animation.AnimatedVisibility(
+                    AnimatedVisibility(
                         visible = showLikeFlash,
                         enter = fadeIn(),
                         exit = fadeOut(),
@@ -301,22 +296,22 @@ fun SpotifyNowPlayingScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                Icons.Rounded.CheckCircle,
+                                painter = painterResource(R.drawable.sp_ic_added),
                                 contentDescription = null,
                                 tint = SpColors.Green,
-                                modifier = Modifier.size(44.dp),
+                                modifier = Modifier.size(40.dp),
                             )
                         }
                     }
                 }
             }
 
-            // Title + Artist + Green CheckCircle button
+            // Title + Artist + Spotify +/added circle button
             item(key = "metadata") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 24.dp, end = 16.dp, top = 8.dp),
+                        .padding(start = 24.dp, end = 16.dp, top = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(
@@ -329,9 +324,9 @@ fun SpotifyNowPlayingScreen(
                         Text(
                             text = song.title,
                             color = SpColors.White,
-                            fontFamily = FigtreeFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 22.sp,
+                            fontFamily = SpotifyMixTitleFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 23.sp,
                             letterSpacing = (-0.5).sp,
                             maxLines = 1,
                             modifier = Modifier.basicMarquee(),
@@ -339,54 +334,54 @@ fun SpotifyNowPlayingScreen(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = song.artist,
-                            color = SpColors.White.copy(alpha = 0.72f),
-                            fontFamily = FigtreeFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 15.sp,
+                            color = SpColors.White.copy(alpha = 0.74f),
+                            fontFamily = SpotifyMixFamily,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 15.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(onClick = onToggleLike, modifier = Modifier.size(46.dp)) {
+                    Spacer(Modifier.width(10.dp))
+                    IconButton(onClick = onToggleLike, modifier = Modifier.size(44.dp)) {
                         Icon(
-                            imageVector = if (liked) Icons.Rounded.CheckCircle else Icons.Outlined.AddCircleOutline,
+                            painter = painterResource(if (liked) R.drawable.sp_ic_added else R.drawable.sp_ic_add),
                             contentDescription = if (liked) "Liked" else "Like song",
                             tint = if (liked) SpColors.Green else SpColors.White,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
                 }
             }
 
-            // Slim white seekbar + tabular timestamps
+            // Authentic pixel-thin Spotify Canvas scrubber + tabular numeral timestamps
             item(key = "scrubber") {
-                SpScrubber(
+                SpSpotifyScrubber(
                     position = playerState.position,
                     durationMs = playerState.durationMs,
                     onSeekTo = onSeekTo,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
                 )
             }
 
-            // Transport controls: Shuffle | Prev | BIG solid WHITE circle Play/Pause | Next | Repeat
+            // Exact Spotify Transport Controls: Shuffle | Prev | 66.dp WHITE Circle Play/Pause | Next | Repeat
             item(key = "transport") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 4.dp),
+                        .padding(horizontal = 20.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(onClick = onToggleShuffle) {
+                        IconButton(onClick = onToggleShuffle, modifier = Modifier.size(44.dp)) {
                             Icon(
-                                Icons.Rounded.Shuffle,
+                                painter = painterResource(R.drawable.sp_ic_player_shuffle),
                                 contentDescription = "Shuffle",
                                 tint = if (shuffleEnabled) SpColors.Green else SpColors.White,
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(23.dp),
                             )
                         }
                         Box(
@@ -396,54 +391,69 @@ fun SpotifyNowPlayingScreen(
                                 .background(if (shuffleEnabled) SpColors.Green else Color.Transparent),
                         )
                     }
-                    IconButton(onClick = onPrevious, modifier = Modifier.size(52.dp)) {
+                    IconButton(onClick = onPrevious, modifier = Modifier.size(50.dp)) {
                         Icon(
-                            Icons.Rounded.SkipPrevious,
+                            painter = painterResource(R.drawable.sp_ic_player_back),
                             contentDescription = "Previous",
                             tint = SpColors.White,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(30.dp),
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .size(68.dp)
+                            .size(66.dp)
                             .clip(CircleShape)
                             .background(SpColors.White)
-                            .clickable(onClick = onTogglePlay),
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onTogglePlay,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (playerState.isLoading) {
                             CircularProgressIndicator(
                                 color = SpColors.Background,
                                 strokeWidth = 3.dp,
-                                modifier = Modifier.size(28.dp),
+                                modifier = Modifier.size(26.dp),
                             )
                         } else {
                             Icon(
-                                imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                painter = painterResource(if (playerState.isPlaying) R.drawable.sp_ic_playing else R.drawable.sp_ic_play_triangle),
                                 contentDescription = if (playerState.isPlaying) "Pause" else "Play",
                                 tint = SpColors.Background,
-                                modifier = Modifier.size(40.dp),
+                                modifier = Modifier
+                                    .size(if (playerState.isPlaying) 30.dp else 26.dp)
+                                    .offset(x = if (playerState.isPlaying) 0.dp else 2.dp),
                             )
                         }
                     }
-                    IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) {
+                    IconButton(onClick = onNext, modifier = Modifier.size(50.dp)) {
                         Icon(
-                            Icons.Rounded.SkipNext,
+                            painter = painterResource(R.drawable.sp_ic_player_skip),
                             contentDescription = "Next",
                             tint = SpColors.White,
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(30.dp),
                         )
                     }
                     val repeatActive = playerState.repeatMode != Player.REPEAT_MODE_OFF
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(onClick = onCycleRepeat) {
-                            Icon(
-                                imageVector = if (playerState.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                contentDescription = "Repeat",
-                                tint = if (repeatActive) SpColors.Green else SpColors.White,
-                                modifier = Modifier.size(24.dp),
-                            )
+                        IconButton(onClick = onCycleRepeat, modifier = Modifier.size(44.dp)) {
+                            if (playerState.repeatMode == Player.REPEAT_MODE_ONE) {
+                                Icon(
+                                    Icons.Rounded.RepeatOne,
+                                    contentDescription = "Repeat one",
+                                    tint = SpColors.Green,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.sp_ic_repeat),
+                                    contentDescription = "Repeat",
+                                    tint = if (repeatActive) SpColors.Green else SpColors.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -455,7 +465,7 @@ fun SpotifyNowPlayingScreen(
                 }
             }
 
-            // Utility row: EQ / Audio quality badge | Timer, Share, Queue
+            // Bottom utility bar: Devices / EQ | Sleep timer, Share, Queue
             item(key = "utility") {
                 Row(
                     modifier = Modifier
@@ -467,38 +477,43 @@ fun SpotifyNowPlayingScreen(
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable(onClick = onOpenEqualizer)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            Icons.Outlined.Equalizer,
-                            contentDescription = "Equalizer",
-                            tint = SpColors.Green,
-                            modifier = Modifier.size(18.dp),
+                            painter = painterResource(R.drawable.sp_ic_devices),
+                            contentDescription = "Audio output & EQ",
+                            tint = if (playerState.isQualityUpgraded) SpColors.Green else SpColors.White,
+                            modifier = Modifier.size(20.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (playerState.isQualityUpgraded) "Lossless Audio" else "Audio & EQ",
-                            color = SpColors.Green,
-                            fontFamily = FigtreeFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.5.sp,
+                            text = if (playerState.isQualityUpgraded) "Lossless Audio" else "This phone • EQ",
+                            color = if (playerState.isQualityUpgraded) SpColors.Green else SpColors.White.copy(alpha = 0.85f),
+                            fontFamily = SpotifyMixFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
                         )
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onOpenSleepTimer, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Outlined.Timer, contentDescription = "Sleep timer", tint = SpColors.White, modifier = Modifier.size(20.dp))
+                    IconButton(onClick = onOpenSleepTimer, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.Outlined.Timer, contentDescription = "Sleep timer", tint = SpColors.White, modifier = Modifier.size(19.dp))
                     }
-                    IconButton(onClick = { onShare(song) }, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Rounded.Share, contentDescription = "Share", tint = SpColors.White, modifier = Modifier.size(20.dp))
+                    IconButton(onClick = { onShare(song) }, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            painter = painterResource(R.drawable.sp_ic_share),
+                            contentDescription = "Share",
+                            tint = SpColors.White,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
-                    IconButton(onClick = onOpenQueue, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = onOpenQueue, modifier = Modifier.size(38.dp)) {
                         Icon(Icons.Rounded.QueueMusic, contentDescription = "Queue", tint = SpColors.White, modifier = Modifier.size(22.dp))
                     }
                 }
             }
 
-            // Iconic Spotify scroll-down Lyrics Card right underneath controls!
+            // Iconic solid-color Spotify scroll-down Lyrics Card!
             item(key = "lyrics_card") {
                 SpInlineLyricsCard(
                     lyrics = lyrics,
@@ -509,7 +524,7 @@ fun SpotifyNowPlayingScreen(
                     onSeekTo = onSeekTo,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
         }
@@ -550,8 +565,9 @@ fun SpotifyNowPlayingScreen(
     }
 }
 
+/** Authentic Spotify pixel-thin 3.dp seekbar with solid white circle thumb (zero Material3 gaps). */
 @Composable
-private fun SpScrubber(
+private fun SpSpotifyScrubber(
     position: PlaybackPosition,
     durationMs: Long,
     onSeekTo: (Long) -> Unit,
@@ -565,27 +581,69 @@ private fun SpScrubber(
     } else 0f
     val shownFraction = if (dragging) dragFraction else rawFraction
     val shownMs = if (dragging && durationMs > 0L) (dragFraction * durationMs).toLong() else position.positionMs
+    val thumbRadius by animateDpAsState(if (dragging) 7.5.dp else 5.5.dp, label = "spThumb")
 
     Column(modifier = modifier) {
-        Slider(
-            value = shownFraction,
-            onValueChange = {
-                dragging = true
-                dragFraction = it
-            },
-            onValueChangeFinished = {
-                dragging = false
-                if (durationMs > 0L) onSeekTo((dragFraction * durationMs).toLong())
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = SpColors.White,
-                activeTrackColor = SpColors.White,
-                inactiveTrackColor = SpColors.White.copy(alpha = 0.24f),
-            ),
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(24.dp),
-        )
+                .height(26.dp)
+                .pointerInput(durationMs) {
+                    detectTapGestures { offset ->
+                        if (durationMs > 0L && size.width > 0) {
+                            val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            onSeekTo((frac * durationMs).toLong())
+                        }
+                    }
+                }
+                .pointerInput(durationMs) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            if (size.width > 0) {
+                                dragging = true
+                                dragFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            if (size.width > 0) {
+                                change.consume()
+                                dragFraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            }
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            if (durationMs > 0L) onSeekTo((dragFraction * durationMs).toLong())
+                        },
+                        onDragCancel = { dragging = false },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val trackHeightPx = 3.dp.toPx()
+                val centerY = size.height / 2f
+                val activeW = size.width * shownFraction
+                val radiusPx = thumbRadius.toPx()
+                drawRoundRect(
+                    color = SpColors.White.copy(alpha = 0.25f),
+                    topLeft = Offset(0f, centerY - trackHeightPx / 2f),
+                    size = Size(size.width, trackHeightPx),
+                    cornerRadius = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f),
+                )
+                drawRoundRect(
+                    color = SpColors.White,
+                    topLeft = Offset(0f, centerY - trackHeightPx / 2f),
+                    size = Size(activeW, trackHeightPx),
+                    cornerRadius = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f),
+                )
+                drawCircle(
+                    color = SpColors.White,
+                    radius = radiusPx,
+                    center = Offset(activeW.coerceIn(radiusPx, (size.width - radiusPx).coerceAtLeast(radiusPx)), centerY),
+                )
+            }
+        }
+        Spacer(Modifier.height(2.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -593,14 +651,14 @@ private fun SpScrubber(
             Text(
                 text = SpFormat.duration(shownMs),
                 color = SpColors.White.copy(alpha = 0.72f),
-                fontFamily = FigtreeFamily,
+                fontFamily = SpotifyMixFamily,
                 fontSize = 11.5.sp,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
             Text(
                 text = SpFormat.duration(durationMs),
                 color = SpColors.White.copy(alpha = 0.72f),
-                fontFamily = FigtreeFamily,
+                fontFamily = SpotifyMixFamily,
                 fontSize = 11.5.sp,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
@@ -639,16 +697,16 @@ private fun SpInlineLyricsCard(
             Text(
                 text = "Lyrics",
                 color = SpColors.White,
-                fontFamily = FigtreeFamily,
+                fontFamily = SpotifyMixTitleFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
+                fontSize = 18.sp,
             )
             if (lines.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.28f))
+                        .background(Color.Black.copy(alpha = 0.30f))
                         .clickable(onClick = onExpand),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -662,8 +720,8 @@ private fun SpInlineLyricsCard(
                 Text(
                     "Loading lyrics…",
                     color = SpColors.White.copy(alpha = 0.72f),
-                    fontFamily = FigtreeFamily,
-                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = SpotifyMixFamily,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
                 )
             }
@@ -671,8 +729,7 @@ private fun SpInlineLyricsCard(
                 Text(
                     "Couldn't find lyrics for this track.",
                     color = SpColors.White.copy(alpha = 0.72f),
-                    fontFamily = FigtreeFamily,
-                    fontWeight = FontWeight.Medium,
+                    fontFamily = SpotifyMixFamily,
                     fontSize = 15.sp,
                 )
             }
@@ -685,10 +742,10 @@ private fun SpInlineLyricsCard(
                     Text(
                         text = line.text,
                         color = if (isCurrent) SpColors.White else Color.Black.copy(alpha = 0.56f),
-                        fontFamily = FigtreeFamily,
+                        fontFamily = SpotifyMixTitleFamily,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 20.sp,
-                        lineHeight = 26.sp,
+                        fontSize = 21.sp,
+                        lineHeight = 27.sp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { if (line.timeMs > 0L) onSeekTo(line.timeMs) }
@@ -741,8 +798,8 @@ private fun SpFullscreenLyricsView(
                 Icon(Icons.Rounded.CloseFullscreen, contentDescription = "Close lyrics", tint = SpColors.White)
             }
             Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(song.title, color = SpColors.White, fontFamily = FigtreeFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(song.artist, color = SpColors.White.copy(alpha = 0.72f), fontFamily = FigtreeFamily, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.title, color = SpColors.White, fontFamily = SpotifyMixFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.artist, color = SpColors.White.copy(alpha = 0.72f), fontFamily = SpotifyMixFamily, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.size(48.dp))
         }
@@ -752,7 +809,7 @@ private fun SpFullscreenLyricsView(
                 Text(
                     if (lyricsChecked) "No lyrics available" else "Loading lyrics…",
                     color = SpColors.White.copy(alpha = 0.8f),
-                    fontFamily = FigtreeFamily,
+                    fontFamily = SpotifyMixTitleFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
                 )
@@ -769,7 +826,7 @@ private fun SpFullscreenLyricsView(
                     Text(
                         text = line.text,
                         color = if (isCurrent) SpColors.White else Color.Black.copy(alpha = 0.45f),
-                        fontFamily = FigtreeFamily,
+                        fontFamily = SpotifyMixTitleFamily,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 25.sp,
                         lineHeight = 32.sp,
@@ -793,7 +850,7 @@ private fun SpFullscreenLyricsView(
                 .padding(horizontal = 24.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            SpScrubber(
+            SpSpotifyScrubber(
                 position = playerState.position,
                 durationMs = playerState.durationMs,
                 onSeekTo = onSeekTo,
@@ -809,10 +866,10 @@ private fun SpFullscreenLyricsView(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    painter = painterResource(if (playerState.isPlaying) R.drawable.sp_ic_playing else R.drawable.sp_ic_play_triangle),
                     contentDescription = if (playerState.isPlaying) "Pause" else "Play",
                     tint = SpColors.Background,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(if (playerState.isPlaying) 26.dp else 22.dp),
                 )
             }
         }
@@ -876,15 +933,15 @@ private fun SpAodClockOverlay(
             Text(
                 text = nowText,
                 color = Color.White.copy(alpha = 0.80f),
-                fontFamily = FigtreeFamily,
-                fontWeight = FontWeight.Light,
-                fontSize = 72.sp,
+                fontFamily = SpotifyMixTitleFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 68.sp,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
             Text(
                 text = dateText,
                 color = Color.White.copy(alpha = 0.45f),
-                fontFamily = FigtreeFamily,
+                fontFamily = SpotifyMixFamily,
                 fontSize = 15.sp,
             )
             Spacer(Modifier.height(42.dp))
@@ -898,7 +955,7 @@ private fun SpAodClockOverlay(
             Text(
                 text = song.title,
                 color = Color.White.copy(alpha = 0.86f),
-                fontFamily = FigtreeFamily,
+                fontFamily = SpotifyMixTitleFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
                 textAlign = TextAlign.Center,
@@ -908,8 +965,8 @@ private fun SpAodClockOverlay(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = song.artist,
-                color = SpColors.Green.copy(alpha = 0.80f),
-                fontFamily = FigtreeFamily,
+                color = SpColors.Green.copy(alpha = 0.82f),
+                fontFamily = SpotifyMixFamily,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -918,25 +975,25 @@ private fun SpAodClockOverlay(
             Spacer(Modifier.height(28.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onPrevious) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(32.dp))
+                    Icon(painter = painterResource(R.drawable.sp_ic_player_back), contentDescription = "Previous", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(26.dp))
                 }
                 IconButton(onClick = onTogglePlay) {
                     Icon(
-                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        painter = painterResource(if (isPlaying) R.drawable.sp_ic_playing else R.drawable.sp_ic_play_triangle),
                         contentDescription = "Play/Pause",
                         tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(38.dp),
+                        modifier = Modifier.size(if (isPlaying) 32.dp else 26.dp),
                     )
                 }
                 IconButton(onClick = onNext) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(32.dp))
+                    Icon(painter = painterResource(R.drawable.sp_ic_player_skip), contentDescription = "Next", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(26.dp))
                 }
             }
             Spacer(Modifier.height(28.dp))
             Text(
                 text = "Double-tap to exit AOD",
                 color = Color.White.copy(alpha = 0.28f),
-                fontFamily = FigtreeFamily,
+                fontFamily = SpotifyMixFamily,
                 fontSize = 11.5.sp,
             )
         }

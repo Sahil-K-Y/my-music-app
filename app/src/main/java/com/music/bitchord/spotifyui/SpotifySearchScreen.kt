@@ -162,10 +162,10 @@ fun SpotifySearchScreen(
             Text(
                 text = "Search",
                 color = SpColors.White,
-                fontFamily = FigtreeFamily,
+                fontFamily = SpotifyMixTitleFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 24.sp,
-                letterSpacing = (-0.5).sp,
+                fontSize = 25.sp,
+                letterSpacing = (-0.6).sp,
             )
         }
 
@@ -354,9 +354,9 @@ fun SpotifySearchScreen(
                         Text(
                             text = "Browse all",
                             color = SpColors.White,
-                            fontFamily = FigtreeFamily,
+                            fontFamily = SpotifyMixTitleFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
+                            fontSize = 18.sp,
                             modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
                         )
                     }
@@ -382,7 +382,7 @@ fun SpotifySearchScreen(
                                     Text(
                                         text = card.title,
                                         color = SpColors.White,
-                                        fontFamily = FigtreeFamily,
+                                        fontFamily = SpotifyMixTitleFamily,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 16.sp,
                                         maxLines = 2,

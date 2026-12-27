@@ -50,12 +50,14 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.music.bitchord.R
 import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.DetailPage
 import com.music.bitchord.data.model.HEADER_ART_PX
@@ -137,7 +139,7 @@ fun SpotifyDetailScreen(
                             Text(
                                 text = page.title,
                                 color = SpColors.White,
-                                fontFamily = FigtreeFamily,
+                                fontFamily = SpotifyMixTitleFamily,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 38.sp,
                                 lineHeight = 42.sp,
@@ -148,7 +150,7 @@ fun SpotifyDetailScreen(
                             val stats = listOfNotNull(page.monthlyListenerCount, page.subscriberCountText).firstOrNull()
                             if (!stats.isNullOrBlank()) {
                                 Spacer(Modifier.height(6.dp))
-                                Text(stats, color = SpColors.TextSecondary, fontFamily = FigtreeFamily, fontSize = 13.5.sp)
+                                Text(stats, color = SpColors.TextSecondary, fontFamily = SpotifyMixFamily, fontSize = 13.5.sp)
                             }
                         }
                     }
@@ -210,7 +212,7 @@ fun SpotifyDetailScreen(
                         Text(
                             text = page.title,
                             color = SpColors.White,
-                            fontFamily = FigtreeFamily,
+                            fontFamily = SpotifyMixTitleFamily,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 25.sp,
                             letterSpacing = (-0.6).sp,
@@ -222,8 +224,8 @@ fun SpotifyDetailScreen(
                             Text(
                                 text = page.subtitle,
                                 color = SpColors.TextSecondary,
-                                fontFamily = FigtreeFamily,
-                                fontWeight = FontWeight.Medium,
+                                fontFamily = SpotifyMixFamily,
+                                fontWeight = FontWeight.Normal,
                                 fontSize = 13.5.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -234,7 +236,7 @@ fun SpotifyDetailScreen(
                             Text(
                                 text = "${songs.size} songs",
                                 color = SpColors.TextSecondary,
-                                fontFamily = FigtreeFamily,
+                                fontFamily = SpotifyMixFamily,
                                 fontSize = 12.5.sp,
                             )
                         }
@@ -269,7 +271,7 @@ fun SpotifyDetailScreen(
                                 Text(
                                     text = if (sub.subscribed) "Following" else "Follow",
                                     color = if (sub.subscribed) SpColors.Green else SpColors.White,
-                                    fontFamily = FigtreeFamily,
+                                    fontFamily = SpotifyMixFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
                                 )
@@ -279,20 +281,20 @@ fun SpotifyDetailScreen(
                         if (page.library != null) {
                             IconButton(onClick = onToggleSaveLibrary) {
                                 Icon(
-                                    imageVector = if (page.library!!.saved) Icons.Rounded.CheckCircle else Icons.Outlined.AddCircleOutline,
+                                    painter = painterResource(if (page.library!!.saved) R.drawable.sp_ic_added else R.drawable.sp_ic_add),
                                     contentDescription = "Save to Library",
                                     tint = if (page.library!!.saved) SpColors.Green else SpColors.TextSecondary,
-                                    modifier = Modifier.size(26.dp),
+                                    modifier = Modifier.size(24.dp),
                                 )
                             }
                         }
                         if (songs.isNotEmpty() && !isDownloadsCollection) {
                             IconButton(onClick = { onDownloadAll(songs) }) {
                                 Icon(
-                                    Icons.Outlined.DownloadForOffline,
+                                    painter = painterResource(R.drawable.sp_ic_download),
                                     contentDescription = "Download all",
                                     tint = SpColors.TextSecondary,
-                                    modifier = Modifier.size(26.dp),
+                                    modifier = Modifier.size(22.dp),
                                 )
                             }
                         }
@@ -310,9 +312,14 @@ fun SpotifyDetailScreen(
                     Spacer(Modifier.weight(1f))
                     if (songs.isNotEmpty()) {
                         IconButton(onClick = { onPlayTrack(songs, 0, true) }) {
-                            Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle play", tint = SpColors.Green, modifier = Modifier.size(26.dp))
+                            Icon(
+                                painter = painterResource(R.drawable.sp_ic_player_shuffle),
+                                contentDescription = "Shuffle play",
+                                tint = SpColors.Green,
+                                modifier = Modifier.size(22.dp),
+                            )
                         }
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Box(
                             modifier = Modifier
                                 .size(54.dp)
@@ -321,7 +328,12 @@ fun SpotifyDetailScreen(
                                 .clickable { onPlayTrack(songs, 0, false) },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = SpColors.Background, modifier = Modifier.size(32.dp))
+                            Icon(
+                                painter = painterResource(R.drawable.sp_ic_play_triangle),
+                                contentDescription = "Play",
+                                tint = SpColors.Background,
+                                modifier = Modifier.size(24.dp),
+                            )
                         }
                     }
                 }

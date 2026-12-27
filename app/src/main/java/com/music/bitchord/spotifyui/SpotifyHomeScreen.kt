@@ -287,7 +287,7 @@ private fun SpQuickPicksGrid(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(56.dp)
+                            .height(50.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(SpColors.Card)
                             .clickable { onItemClick(item) },
@@ -299,22 +299,22 @@ private fun SpQuickPicksGrid(
                             sizePx = ROW_ART_PX,
                             cornerRadius = 0.dp,
                             modifier = Modifier
-                                .size(56.dp)
+                                .size(50.dp)
                                 .fillMaxHeight(),
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = item.title,
                             color = if (isCurrent) SpColors.Green else SpColors.White,
-                            fontFamily = FigtreeFamily,
+                            fontFamily = SpotifyMixFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp,
-                            lineHeight = 15.5.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 14.5.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 8.dp),
+                                .padding(end = 6.dp),
                         )
                         if (isCurrent) {
                             SpEqualizerBars(
@@ -348,8 +348,8 @@ private fun SpotifyShelfSection(
                 Text(
                     text = shelf.subtitle.uppercase(),
                     color = SpColors.TextSecondary,
-                    fontFamily = FigtreeFamily,
-                    fontWeight = FontWeight.Medium,
+                    fontFamily = SpotifyMixFamily,
+                    fontWeight = FontWeight.Normal,
                     fontSize = 10.5.sp,
                     letterSpacing = 0.6.sp,
                     maxLines = 1,
@@ -359,10 +359,10 @@ private fun SpotifyShelfSection(
             Text(
                 text = shelf.title,
                 color = SpColors.White,
-                fontFamily = FigtreeFamily,
+                fontFamily = SpotifyMixTitleFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 22.sp,
-                letterSpacing = (-0.4).sp,
+                letterSpacing = (-0.5).sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -563,30 +563,43 @@ fun SpotifyRootApp(
             }
         }
 
-        // Docked Mini-Player + Flat Spotify Bottom Bar
-        Column(
-            modifier = Modifier.align(Alignment.BottomCenter),
+        // Translucent Spotify Gradient Fade + Mini-Player + Bottom Bar OVER scrolling content
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.32f to Color(0xCC000000),
+                        0.72f to Color(0xF2000000),
+                        1f to SpColors.Background,
+                    ),
+                ),
         ) {
-            if (playerState.song != null) {
-                SpotifyMiniPlayer(
-                    playerState = playerState,
-                    liked = isSongLiked(playerState.song!!),
-                    onToggleLike = { toggleSongLike(playerState.song!!) },
-                    onTogglePlay = { controller?.let { if (it.isPlaying) it.pause() else it.play() } },
-                    onNext = { controller?.seekToNextMediaItem() },
-                    onPrevious = { controller?.seekToPreviousMediaItem() },
-                    onExpand = { showNowPlaying = true },
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Spacer(Modifier.height(14.dp))
+                if (playerState.song != null) {
+                    SpotifyMiniPlayer(
+                        playerState = playerState,
+                        liked = isSongLiked(playerState.song),
+                        onToggleLike = { toggleSongLike(playerState.song) },
+                        onTogglePlay = { controller?.let { if (it.isPlaying) it.pause() else it.play() } },
+                        onNext = { controller?.seekToNextMediaItem() },
+                        onPrevious = { controller?.seekToPreviousMediaItem() },
+                        onExpand = { showNowPlaying = true },
+                    )
+                    Spacer(Modifier.height(2.dp))
+                }
+                SpotifyBottomBar(
+                    currentTab = currentTab,
+                    onSelectTab = { tab ->
+                        currentTab = tab
+                        specialPage = null
+                        if (detailStack.isNotEmpty()) viewModel.clearDetail()
+                    },
                 )
-                Spacer(Modifier.height(4.dp))
             }
-            SpotifyBottomBar(
-                currentTab = currentTab,
-                onSelectTab = { tab ->
-                    currentTab = tab
-                    specialPage = null
-                    if (detailStack.isNotEmpty()) viewModel.clearDetail()
-                },
-            )
         }
 
         // Left Slide-In Spotify Account Drawer

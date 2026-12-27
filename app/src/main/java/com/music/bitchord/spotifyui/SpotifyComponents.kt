@@ -114,6 +114,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -127,6 +128,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import com.music.bitchord.R
 import com.music.bitchord.auth.GoogleAccountSession
 import com.music.bitchord.data.OfflinePlaylist
 import com.music.bitchord.data.model.Account
@@ -147,12 +149,12 @@ import java.util.Locale
 
 enum class SpTab(
     val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    val selectedIconRes: Int,
+    val unselectedIconRes: Int,
 ) {
-    HOME("Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    SEARCH("Search", Icons.Rounded.Search, Icons.Outlined.Search),
-    LIBRARY("Your Library", Icons.Rounded.LibraryMusic, Icons.Outlined.LibraryMusic),
+    HOME("Home", R.drawable.sp_ic_home_filled, R.drawable.sp_ic_home_outline),
+    SEARCH("Search", R.drawable.sp_ic_search, R.drawable.sp_ic_search),
+    LIBRARY("Your Library", R.drawable.sp_ic_library, R.drawable.sp_ic_library),
 }
 
 object SpFormat {
@@ -270,7 +272,7 @@ fun SpProfileAvatar(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(if (account != null) SpColors.Green else Color(0xFF535353))
+            .background(if (account != null) SpColors.AvatarDefault else SpColors.AvatarDefault)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -283,23 +285,14 @@ fun SpProfileAvatar(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            val initial = account?.name?.firstOrNull()?.uppercaseChar()?.toString()
-            if (initial != null) {
-                Text(
-                    text = initial,
-                    color = SpColors.Background,
-                    fontFamily = FigtreeFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Person,
-                    contentDescription = "Account",
-                    tint = SpColors.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+            val initial = account?.name?.firstOrNull()?.uppercaseChar()?.toString() ?: "S"
+            Text(
+                text = initial,
+                color = SpColors.Background,
+                fontFamily = SpotifyMixTitleFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = (size.value * 0.45f).sp,
+            )
         }
     }
 }
@@ -324,18 +317,18 @@ fun SpFilterPill(
     )
     Box(
         modifier = modifier
-            .height(34.dp)
+            .height(32.dp)
             .clip(CircleShape)
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 15.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = fg,
-            fontFamily = FigtreeFamily,
-            fontWeight = FontWeight.Medium,
+            fontFamily = SpotifyMixFamily,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             fontSize = 13.sp,
             maxLines = 1,
         )
@@ -385,73 +378,62 @@ fun SpEqualizerBars(
     }
 }
 
-/** Flat Spotify bottom bar — 3 authentic tabs over a smooth AMOLED fade. */
+/** Authentic Spotify bottom bar — real slanted library icon + translucent gradient fade OVER scrolling content. */
 @Composable
 fun SpotifyBottomBar(
     currentTab: SpTab,
     onSelectTab: (SpTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    0f to SpColors.Background.copy(alpha = 0.72f),
-                    0.35f to SpColors.Background.copy(alpha = 0.96f),
-                    1f to SpColors.Background,
-                ),
-            )
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .height(60.dp)
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(62.dp)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SpTab.entries.forEach { tab ->
-                val selected = tab == currentTab
-                val tint = if (selected) SpColors.White else SpColors.TextSecondary
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { onSelectTab(tab) },
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                        contentDescription = tab.label,
-                        tint = tint,
-                        modifier = Modifier.size(25.dp),
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = tab.label,
-                        color = tint,
-                        fontFamily = FigtreeFamily,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                    )
-                }
+        SpTab.entries.forEach { tab ->
+            val selected = tab == currentTab
+            val tint = if (selected) SpColors.White else Color(0xFFB3B3B3)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onSelectTab(tab) },
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    painter = painterResource(if (selected) tab.selectedIconRes else tab.unselectedIconRes),
+                    contentDescription = tab.label,
+                    tint = tint,
+                    modifier = Modifier.size(23.dp),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = tab.label,
+                    color = tint,
+                    fontFamily = SpotifyMixFamily,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                )
             }
         }
     }
 }
 
 /**
- * Iconic Spotify Android mini-player:
- * - Tinted rounded card (8.dp radius) floating cleanly above bottom nav
- * - 42.dp square cover, 2-line title + artist, green CheckCircle like button, white Play/Pause
- * - 2.dp crisp white progress hairline along the bottom
+ * Authentic Spotify Android mini-player:
+ * - Tinted rounded card (6.dp radius, 8.dp horizontal margin)
+ * - 40.dp rounded-4.dp art, crisp SpotifyMix title + artist
+ * - Real Spotify + circle / green check & pause/play triangle vectors
+ * - 2.dp crisp white progress hairline right inside bottom edge
  * - Horizontal swipe for Previous / Next track
  */
 @Composable
@@ -466,15 +448,15 @@ fun SpotifyMiniPlayer(
     modifier: Modifier = Modifier,
 ) {
     val song = playerState.song ?: return
-    val artColor = rememberSpArtworkColor(song.thumbnailUrl, fallback = Color(0xFF282828))
-    val cardColor = lerp(artColor, Color(0xFF1A1A1A), 0.38f)
+    val artColor = rememberSpArtworkColor(song.thumbnailUrl, fallback = Color(0xFF2A2A2A))
+    val cardColor = lerp(artColor, Color(0xFF1A1A1A), 0.28f)
     var dragAccum by remember { mutableFloatStateOf(0f) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(cardColor)
             .pointerInput(song.videoId) {
                 detectHorizontalDragGestures(
@@ -496,8 +478,8 @@ fun SpotifyMiniPlayer(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(58.dp)
-                    .padding(start = 8.dp, end = 4.dp),
+                    .height(54.dp)
+                    .padding(start = 8.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SpCoverArt(
@@ -505,9 +487,9 @@ fun SpotifyMiniPlayer(
                     contentDescription = song.title,
                     sizePx = ROW_ART_PX,
                     cornerRadius = 4.dp,
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(40.dp),
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.Center,
@@ -515,16 +497,16 @@ fun SpotifyMiniPlayer(
                     Text(
                         text = song.title,
                         color = SpColors.White,
-                        fontFamily = FigtreeFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp,
+                        fontFamily = SpotifyMixFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = song.artist,
-                        color = SpColors.White.copy(alpha = 0.72f),
-                        fontFamily = FigtreeFamily,
+                        color = SpColors.White.copy(alpha = 0.78f),
+                        fontFamily = SpotifyMixFamily,
                         fontWeight = FontWeight.Normal,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -533,25 +515,25 @@ fun SpotifyMiniPlayer(
                 }
                 IconButton(onClick = onToggleLike, modifier = Modifier.size(40.dp)) {
                     Icon(
-                        imageVector = if (liked) Icons.Rounded.CheckCircle else Icons.Outlined.AddCircleOutline,
+                        painter = painterResource(if (liked) R.drawable.sp_ic_added else R.drawable.sp_ic_add),
                         contentDescription = if (liked) "Remove from Liked Songs" else "Like song",
                         tint = if (liked) SpColors.Green else SpColors.White,
-                        modifier = Modifier.size(23.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                 }
-                IconButton(onClick = onTogglePlay, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = onTogglePlay, modifier = Modifier.size(40.dp)) {
                     if (playerState.isLoading) {
                         CircularProgressIndicator(
                             color = SpColors.White,
                             strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     } else {
                         Icon(
-                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            painter = painterResource(if (playerState.isPlaying) R.drawable.sp_ic_playing else R.drawable.sp_ic_play_triangle),
                             contentDescription = if (playerState.isPlaying) "Pause" else "Play",
                             tint = SpColors.White,
-                            modifier = Modifier.size(29.dp),
+                            modifier = Modifier.size(if (playerState.isPlaying) 24.dp else 21.dp),
                         )
                     }
                 }
@@ -701,20 +683,20 @@ fun SpotifyTrackRow(
         }
         if (isLiked) {
             Icon(
-                imageVector = Icons.Rounded.CheckCircle,
+                painter = painterResource(R.drawable.sp_ic_added),
                 contentDescription = "Liked",
                 tint = SpColors.Green,
                 modifier = Modifier
                     .padding(horizontal = 4.dp)
-                    .size(18.dp),
+                    .size(17.dp),
             )
         }
         IconButton(onClick = onMoreClick, modifier = Modifier.size(40.dp)) {
             Icon(
-                imageVector = Icons.Rounded.MoreVert,
+                painter = painterResource(R.drawable.sp_ic_dots),
                 contentDescription = "More options",
                 tint = SpColors.TextSecondary,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
     }

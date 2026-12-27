@@ -24,16 +24,15 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,11 +48,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.music.bitchord.R
 import com.music.bitchord.data.OfflinePlaylist
 import com.music.bitchord.data.model.Account
 import com.music.bitchord.data.model.BrowseType
@@ -107,6 +110,8 @@ fun SpotifyLibraryScreen(
     var activeFilter by remember { mutableStateOf(SpLibraryFilter.ALL) }
     var sortAlpha by remember { mutableStateOf(false) }
     var gridMode by remember { mutableStateOf(false) }
+    var showLibSearch by remember { mutableStateOf(false) }
+    var libQuery by remember { mutableStateOf("") }
 
     var spotifyPlaylists by remember { mutableStateOf<List<SpotifyPlaylist>>(emptyList()) }
     var spotifyLoading by remember { mutableStateOf(false) }
@@ -127,7 +132,7 @@ fun SpotifyLibraryScreen(
     }
 
     val libraryPage = (libraryState as? UiState.Success)?.data
-    val entries = remember(libraryPage, offlinePlaylists, downloadedCount, historyCount, spotifyPlaylists, activeFilter, sortAlpha) {
+    val entries = remember(libraryPage, offlinePlaylists, downloadedCount, historyCount, spotifyPlaylists, activeFilter, sortAlpha, libQuery) {
         val list = mutableListOf<SpLibraryEntry>()
         val likedCount = libraryPage?.likedSongs?.size ?: 0
         if (activeFilter == SpLibraryFilter.ALL || activeFilter == SpLibraryFilter.PLAYLISTS) {
@@ -219,8 +224,12 @@ fun SpotifyLibraryScreen(
             }
         }
 
-        val pinned = list.filter { it.pinned }
-        val rest = list.filterNot { it.pinned }
+        val needle = libQuery.trim()
+        val filtered = if (needle.isEmpty()) list else list.filter {
+            it.title.contains(needle, ignoreCase = true) || it.subtitle.contains(needle, ignoreCase = true)
+        }
+        val pinned = filtered.filter { it.pinned }
+        val rest = filtered.filterNot { it.pinned }
         pinned + (if (sortAlpha) rest.sortedBy { it.title.lowercase() } else rest)
     }
 
@@ -242,17 +251,61 @@ fun SpotifyLibraryScreen(
             Text(
                 text = "Your Library",
                 color = SpColors.White,
-                fontFamily = FigtreeFamily,
+                fontFamily = SpotifyMixTitleFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 23.sp,
                 letterSpacing = (-0.5).sp,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = onJumpToSearch) {
-                Icon(Icons.Rounded.Search, contentDescription = "Search", tint = SpColors.White, modifier = Modifier.size(25.dp))
+            IconButton(onClick = { showLibSearch = !showLibSearch; if (!showLibSearch) libQuery = "" }) {
+                Icon(
+                    painter = painterResource(R.drawable.sp_ic_search),
+                    contentDescription = "Filter library",
+                    tint = SpColors.White,
+                    modifier = Modifier.size(21.dp),
+                )
             }
             IconButton(onClick = onCreatePlaylist) {
                 Icon(Icons.Rounded.Add, contentDescription = "Create playlist", tint = SpColors.White, modifier = Modifier.size(28.dp))
+            }
+        }
+
+        if (showLibSearch) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF252525))
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.sp_ic_search),
+                    contentDescription = null,
+                    tint = Color(0xFF888888),
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (libQuery.isEmpty()) {
+                        Text("Filter your library…", color = Color(0xFF888888), fontFamily = SpotifyMixFamily, fontSize = 14.sp)
+                    }
+                    BasicTextField(
+                        value = libQuery,
+                        onValueChange = { libQuery = it },
+                        singleLine = true,
+                        cursorBrush = SolidColor(SpColors.Green),
+                        textStyle = TextStyle(color = SpColors.White, fontFamily = SpotifyMixFamily, fontSize = 14.sp),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (libQuery.isNotEmpty()) {
+                    IconButton(onClick = { libQuery = "" }, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color(0xFF888888), modifier = Modifier.size(16.dp))
+                    }
+                }
             }
         }
 
@@ -292,17 +345,17 @@ fun SpotifyLibraryScreen(
                 Text(
                     text = if (sortAlpha) "Alphabetical" else "Recents",
                     color = SpColors.White,
-                    fontFamily = FigtreeFamily,
-                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = SpotifyMixFamily,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                 )
             }
             IconButton(onClick = { gridMode = !gridMode }, modifier = Modifier.size(32.dp)) {
                 Icon(
-                    imageVector = if (gridMode) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                    painter = painterResource(if (gridMode) R.drawable.sp_ic_view_list else R.drawable.sp_ic_view_grid),
                     contentDescription = "Toggle layout",
                     tint = SpColors.White,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
