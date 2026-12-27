@@ -1,1143 +1,975 @@
 package com.ankush.spotify.ui
 
 import android.app.Application
-import android.content.ComponentName
-import android.net.Uri
-import android.os.Bundle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
 import com.ankush.spotify.SpotifyApp
-import com.ankush.spotify.model.ArtistPageData
-import com.ankush.spotify.model.AudioQuality
-import com.ankush.spotify.model.BrowseItem
-import com.ankush.spotify.model.BrowseType
-import com.ankush.spotify.model.DetailTarget
-import com.ankush.spotify.model.EqPreset
-import com.ankush.spotify.model.HomeShelf
-import com.ankush.spotify.model.LyricsResult
-import com.ankush.spotify.model.Playlist
-import com.ankush.spotify.model.RepeatModeState
-import com.ankush.spotify.model.RootTab
-import com.ankush.spotify.model.SearchFilter
-import com.ankush.spotify.model.SearchResult
-import com.ankush.spotify.model.SleepTimerOption
-import com.ankush.spotify.model.Song
-import com.ankush.spotify.playback.PlaybackService
-import com.google.common.util.concurrent.MoreExecutors
+import com.ankush.spotify.core.data.SettingsSnapshot
+import com.ankush.spotify.core.model.AccountChannel
+import com.ankush.spotify.core.model.ArtistDetail
+import com.ankush.spotify.core.model.AudioQuality
+import com.ankush.spotify.core.model.BrowseCard
+import com.ankush.spotify.core.model.HomeChip
+import com.ankush.spotify.core.model.HomeShelf
+import com.ankush.spotify.core.model.ItemKind
+import com.ankush.spotify.core.model.LibrarySort
+import com.ankush.spotify.core.model.LyricsData
+import com.ankush.spotify.core.model.PlaylistDetail
+import com.ankush.spotify.core.model.SearchEntry
+import com.ankush.spotify.core.model.SearchFilter
+import com.ankush.spotify.core.model.SpotifyPlaylist
+import com.ankush.spotify.core.model.SpotifyTrack
+import com.ankush.spotify.core.model.Track
+import com.ankush.spotify.core.playback.PlayerState
+import com.ankush.spotify.core.spotify.SpotifyClient
+import com.ankush.spotify.core.spotify.SpotifySessionState
+import com.ankush.spotify.core.ytmusic.YtCapturedSession
+import com.ankush.spotify.core.ytmusic.YtSessionSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
+import java.net.URI
+
+enum class AppTab { HOME, SEARCH, LIBRARY }
+
+sealed interface DetailRoute {
+    data class RemotePlaylist(val browseId: String, val kind: ItemKind, val titleHint: String, val artworkHint: String?) : DetailRoute
+    data class LocalPlaylist(val localId: Long, val titleHint: String) : DetailRoute
+    data class Artist(val channelId: String, val nameHint: String, val artworkHint: String?) : DetailRoute
+    data object LikedSongs : DetailRoute
+    data object Downloads : DetailRoute
+    data object History : DetailRoute
+    data class SpotifyList(val playlist: SpotifyPlaylist) : DetailRoute
+}
+
+data class HomeUiState(
+    val loading: Boolean = true,
+    val refreshing: Boolean = false,
+    val chips: List<HomeChip> = emptyList(),
+    val selectedChip: String? = null,
+    val shelves: List<HomeShelf> = emptyList(),
+    val quickPicks: List<BrowseCard> = emptyList(),
+    val error: String? = null,
+)
+
+data class SearchUiState(
+    val query: String = "",
+    val filter: SearchFilter = SearchFilter.ALL,
+    val loading: Boolean = false,
+    val suggestions: List<String> = emptyList(),
+    val results: List<SearchEntry> = emptyList(),
+    val continuation: String? = null,
+    val history: List<String> = emptyList(),
+    val detectedUrl: String? = null,
+)
+
+data class LibraryUiState(
+    val likedTracks: List<Track> = emptyList(),
+    val localPlaylists: List<BrowseCard> = emptyList(),
+    val savedCards: List<BrowseCard> = emptyList(),
+    val downloads: List<Track> = emptyList(),
+    val history: List<Track> = emptyList(),
+    val spotifyPlaylists: List<SpotifyPlaylist> = emptyList(),
+    val spotifyLoading: Boolean = false,
+    val selectedFilter: String = "All",
+    val sort: LibrarySort = LibrarySort.RECENTS,
+    val syncing: Boolean = false,
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-
     private val app = application as SpotifyApp
-    private val db = app.database
-    private val engine = app.engine
-    private val lyricsRepo = app.lyrics
-    val ytAuth = app.ytAuth
-    val ytAccount = app.ytAccount
-    val ytAccountState = ytAuth.state
-    private val spotifyImport = app.spotifyImport
-    val downloads = app.downloads
-    val equalizer = app.equalizer
-    val settings = app.settings
 
-    private val _ytSyncing = MutableStateFlow(false)
-    val ytSyncing: StateFlow<Boolean> = _ytSyncing.asStateFlow()
+    val playerState: StateFlow<PlayerState> = app.playerController.state
+    val settingsState: StateFlow<SettingsSnapshot> = app.settings.state
+    val ytState: StateFlow<YtSessionSnapshot> = app.ytSession.state
+    val spotifyState: StateFlow<SpotifySessionState> = app.spotifyAuth.state
+    val activeDownloads: StateFlow<Set<String>> = app.offlineDownloader.activeIds
 
-    private var controller: MediaController? = null
-    private var songMap = mutableMapOf<String, Song>()
+    private val _tab = MutableStateFlow(AppTab.HOME)
+    val tab: StateFlow<AppTab> = _tab.asStateFlow()
 
-    // ---- Navigation ----
-    private val _selectedTab = MutableStateFlow(RootTab.HOME)
-    val selectedTab: StateFlow<RootTab> = _selectedTab.asStateFlow()
+    private val _backStack = MutableStateFlow<List<DetailRoute>>(emptyList())
+    val backStack: StateFlow<List<DetailRoute>> = _backStack.asStateFlow()
 
-    private val _detailStack = MutableStateFlow<List<DetailTarget>>(emptyList())
-    val detailStack: StateFlow<List<DetailTarget>> = _detailStack.asStateFlow()
+    private val _home = MutableStateFlow(HomeUiState())
+    val home: StateFlow<HomeUiState> = _home.asStateFlow()
 
-    private val _detailSongs = MutableStateFlow<List<Song>>(emptyList())
-    val detailSongs: StateFlow<List<Song>> = _detailSongs.asStateFlow()
+    private val _search = MutableStateFlow(SearchUiState())
+    val search: StateFlow<SearchUiState> = _search.asStateFlow()
 
-    private val _artistPage = MutableStateFlow<ArtistPageData?>(null)
-    val artistPage: StateFlow<ArtistPageData?> = _artistPage.asStateFlow()
-
-    private val _detailLoading = MutableStateFlow(false)
-    val detailLoading: StateFlow<Boolean> = _detailLoading.asStateFlow()
-
-    private val _showPlayer = MutableStateFlow(false)
-    val showPlayer: StateFlow<Boolean> = _showPlayer.asStateFlow()
-
-    // ---- Home ----
-    private val _homeChip = MutableStateFlow("All")
-    val homeChip: StateFlow<String> = _homeChip.asStateFlow()
-
-    private val _homeShelves = MutableStateFlow<List<HomeShelf>>(emptyList())
-    val homeShelves: StateFlow<List<HomeShelf>> = _homeShelves.asStateFlow()
-
-    private val _homeLoading = MutableStateFlow(false)
-    val homeLoading: StateFlow<Boolean> = _homeLoading.asStateFlow()
-
-    private val _homeError = MutableStateFlow<String?>(null)
-    val homeError: StateFlow<String?> = _homeError.asStateFlow()
-
-    // ---- Search ----
-    private val _searchQuery = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
-
-    private val _searchFilter = MutableStateFlow(SearchFilter.ALL)
-    val searchFilter: StateFlow<SearchFilter> = _searchFilter.asStateFlow()
-
-    private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
-    val searchResults: StateFlow<List<SearchResult>> = _searchResults.asStateFlow()
-
-    private val _searchLoading = MutableStateFlow(false)
-    val searchLoading: StateFlow<Boolean> = _searchLoading.asStateFlow()
-
-    private val _searchSuggestions = MutableStateFlow<List<String>>(emptyList())
-    val searchSuggestions: StateFlow<List<String>> = _searchSuggestions.asStateFlow()
-
-    private val _recentSearches = MutableStateFlow<List<String>>(emptyList())
-    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
-
-    // ---- Library ----
-    private val _likedSongs = MutableStateFlow<List<Song>>(emptyList())
-    val likedSongs: StateFlow<List<Song>> = _likedSongs.asStateFlow()
+    private val _library = MutableStateFlow(LibraryUiState())
+    val library: StateFlow<LibraryUiState> = _library.asStateFlow()
 
     private val _likedIds = MutableStateFlow<Set<String>>(emptySet())
     val likedIds: StateFlow<Set<String>> = _likedIds.asStateFlow()
 
-    private val _playlists = MutableStateFlow<List<Playlist>>(emptyList())
-    val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
+    private val _playlistDetail = MutableStateFlow<PlaylistDetail?>(null)
+    val playlistDetail: StateFlow<PlaylistDetail?> = _playlistDetail.asStateFlow()
 
-    private val _downloadedSongs = MutableStateFlow<List<Song>>(emptyList())
-    val downloadedSongs: StateFlow<List<Song>> = _downloadedSongs.asStateFlow()
+    private val _artistDetail = MutableStateFlow<ArtistDetail?>(null)
+    val artistDetail: StateFlow<ArtistDetail?> = _artistDetail.asStateFlow()
 
-    private val _localSongs = MutableStateFlow<List<Song>>(emptyList())
-    val localSongs: StateFlow<List<Song>> = _localSongs.asStateFlow()
+    private val _detailLoading = MutableStateFlow(false)
+    val detailLoading: StateFlow<Boolean> = _detailLoading.asStateFlow()
 
-    private val _history = MutableStateFlow<List<Song>>(emptyList())
-    val history: StateFlow<List<Song>> = _history.asStateFlow()
+    private val _detailError = MutableStateFlow<String?>(null)
+    val detailError: StateFlow<String?> = _detailError.asStateFlow()
 
-    private val _savedCollections = MutableStateFlow<List<BrowseItem>>(emptyList())
-    val savedCollections: StateFlow<List<BrowseItem>> = _savedCollections.asStateFlow()
-
-    // ---- Playback ----
-    private val _currentSong = MutableStateFlow<Song?>(null)
-    val currentSong: StateFlow<Song?> = _currentSong.asStateFlow()
-
-    private val _currentArtistCard = MutableStateFlow<BrowseItem?>(null)
-    val currentArtistCard: StateFlow<BrowseItem?> = _currentArtistCard.asStateFlow()
-
-    private val _isPlaying = MutableStateFlow(false)
-    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
-
-    private val _isBuffering = MutableStateFlow(false)
-    val isBuffering: StateFlow<Boolean> = _isBuffering.asStateFlow()
-
-    private val _positionMs = MutableStateFlow(0L)
-    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
-
-    private val _durationMs = MutableStateFlow(0L)
-    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
-
-    private val _queue = MutableStateFlow<List<Song>>(emptyList())
-    val queue: StateFlow<List<Song>> = _queue.asStateFlow()
-
-    private val _queueIndex = MutableStateFlow(0)
-    val queueIndex: StateFlow<Int> = _queueIndex.asStateFlow()
-
-    private val _shuffleEnabled = MutableStateFlow(false)
-    val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
-
-    private val _repeatMode = MutableStateFlow(RepeatModeState.OFF)
-    val repeatMode: StateFlow<RepeatModeState> = _repeatMode.asStateFlow()
-
-    // ---- Lyrics ----
-    private val _lyrics = MutableStateFlow<LyricsResult?>(null)
-    val lyrics: StateFlow<LyricsResult?> = _lyrics.asStateFlow()
+    private val _lyrics = MutableStateFlow<LyricsData?>(null)
+    val lyrics: StateFlow<LyricsData?> = _lyrics.asStateFlow()
 
     private val _lyricsLoading = MutableStateFlow(false)
     val lyricsLoading: StateFlow<Boolean> = _lyricsLoading.asStateFlow()
 
-    // ---- Sleep Timer ----
-    private val _sleepEndMs = MutableStateFlow<Long?>(null)
-    val sleepEndMs: StateFlow<Long?> = _sleepEndMs.asStateFlow()
+    private val _channels = MutableStateFlow<List<AccountChannel>>(emptyList())
+    val channels: StateFlow<List<AccountChannel>> = _channels.asStateFlow()
 
-    private val _sleepRemainingText = MutableStateFlow<String?>(null)
-    val sleepRemainingText: StateFlow<String?> = _sleepRemainingText.asStateFlow()
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    // ---- Notices ----
-    private val _notice = MutableStateFlow<String?>(null)
-    val notice: StateFlow<String?> = _notice.asStateFlow()
-
-    private var suggestionJob: Job? = null
-    private var lyricsJob: Job? = null
-    private var artistLookupJob: Job? = null
-    private var autoplayJob: Job? = null
-    private val homeCache = mutableMapOf<String, List<HomeShelf>>()
+    private val _spotifyTrackCache = mutableMapOf<String, List<SpotifyTrack>>()
+    private var lastLyricsTrackId: String? = null
+    private var searchDebounceJob: Job? = null
+    private var searchJob: Job? = null
 
     init {
-        refreshLibraryState()
-        loadHome("All", force = false)
-        connectMediaController()
-        startTicker()
-        if (ytAuth.isSignedIn) {
-            syncYouTubeAccount(showSuccessToast = false)
-        }
-    }
-
-    private fun connectMediaController() {
-        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
-        val future = MediaController.Builder(app, token).buildAsync()
-        future.addListener(
-            {
-                runCatching {
-                    val c = future.get()
-                    controller = c
-                    attachListener(c)
-                    syncFromController(c)
-                }
-            },
-            MoreExecutors.directExecutor(),
-        )
-    }
-
-    private fun attachListener(c: MediaController) {
-        c.addListener(
-            object : Player.Listener {
-                override fun onIsPlayingChanged(playing: Boolean) {
-                    _isPlaying.value = playing
-                }
-
-                override fun onPlaybackStateChanged(state: Int) {
-                    _isBuffering.value = state == Player.STATE_BUFFERING
-                    if (state == Player.STATE_READY) {
-                        val d = c.duration
-                        if (d > 0) _durationMs.value = d
-                    }
-                    syncQueue(c)
-                }
-
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    val song = mediaItem?.let { songFromMediaItem(it) }
-                    _currentSong.value = song
-                    _positionMs.value = 0L
-                    _durationMs.value = (c.duration.takeIf { it > 0 } ?: song?.durationMs ?: 0L)
-                    syncQueue(c)
-                    if (song != null) {
-                        onTrackStarted(song)
-                        maybeExtendQueue(c, song)
-                    }
-                }
-
-                override fun onShuffleModeEnabledChanged(enabled: Boolean) {
-                    _shuffleEnabled.value = enabled
-                }
-
-                override fun onRepeatModeChanged(mode: Int) {
-                    _repeatMode.value = when (mode) {
-                        Player.REPEAT_MODE_ALL -> RepeatModeState.ALL
-                        Player.REPEAT_MODE_ONE -> RepeatModeState.ONE
-                        else -> RepeatModeState.OFF
-                    }
-                }
-
-                override fun onPlayerError(error: PlaybackException) {
-                    showNotice("Could not play track — skipping")
-                    if (c.hasNextMediaItem()) {
-                        c.seekToNextMediaItem()
-                        c.prepare()
-                        c.play()
-                    }
-                }
-            },
-        )
-    }
-
-    private fun syncFromController(c: MediaController) {
-        _isPlaying.value = c.isPlaying
-        _isBuffering.value = c.playbackState == Player.STATE_BUFFERING
-        _shuffleEnabled.value = c.shuffleModeEnabled
-        _repeatMode.value = when (c.repeatMode) {
-            Player.REPEAT_MODE_ALL -> RepeatModeState.ALL
-            Player.REPEAT_MODE_ONE -> RepeatModeState.ONE
-            else -> RepeatModeState.OFF
-        }
-        val item = c.currentMediaItem
-        if (item != null) {
-            val s = songFromMediaItem(item)
-            _currentSong.value = s
-            _durationMs.value = c.duration.takeIf { it > 0 } ?: s.durationMs
-            _positionMs.value = c.currentPosition.coerceAtLeast(0L)
-            fetchLyrics(s)
-            lookupArtistPreview(s)
-        }
-        syncQueue(c)
-    }
-
-    private fun syncQueue(c: MediaController) {
-        val list = ArrayList<Song>(c.mediaItemCount)
-        for (i in 0 until c.mediaItemCount) {
-            list += songFromMediaItem(c.getMediaItemAt(i))
-        }
-        _queue.value = list
-        _queueIndex.value = c.currentMediaItemIndex.coerceAtLeast(0)
-    }
-
-    private fun startTicker() {
+        reloadLocalLibrary()
+        loadHome(null)
         viewModelScope.launch {
-            while (true) {
-                delay(280L)
-                val c = controller
-                if (c != null) {
-                    _positionMs.value = c.currentPosition.coerceAtLeast(0L)
-                    val d = c.duration
-                    if (d > 0) _durationMs.value = d
-                }
-                val end = _sleepEndMs.value
-                if (end != null) {
-                    val left = end - System.currentTimeMillis()
-                    if (left <= 0L) {
-                        _sleepEndMs.value = null
-                        _sleepRemainingText.value = null
-                        controller?.pause()
-                        showNotice("Sleep timer finished — paused playback")
-                    } else {
-                        val totalSec = left / 1000L
-                        val min = totalSec / 60L
-                        val sec = totalSec % 60L
-                        _sleepRemainingText.value = "%d:%02d".format(min, sec)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun onTrackStarted(song: Song) {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.recordPlay(song)
-            _history.value = db.getHistory()
-        }
-        fetchLyrics(song)
-        lookupArtistPreview(song)
-    }
-
-    private fun lookupArtistPreview(song: Song) {
-        artistLookupJob?.cancel()
-        _currentArtistCard.value = null
-        if (song.isLocal || song.artist.isBlank()) return
-        artistLookupJob = viewModelScope.launch {
-            _currentArtistCard.value = runCatching { engine.findArtistByName(song.artist) }.getOrNull()
-        }
-    }
-
-    private fun fetchLyrics(song: Song) {
-        lyricsJob?.cancel()
-        _lyrics.value = null
-        _lyricsLoading.value = true
-        lyricsJob = viewModelScope.launch {
-            val res = runCatching { lyricsRepo.fetchLyrics(song) }.getOrNull()
-            _lyrics.value = res
-            _lyricsLoading.value = false
-        }
-    }
-
-    private fun maybeExtendQueue(c: MediaController, song: Song) {
-        if (!settings.autoplay.value || song.isLocal) return
-        val remaining = c.mediaItemCount - 1 - c.currentMediaItemIndex
-        if (remaining >= 3) return
-        autoplayJob?.cancel()
-        autoplayJob = viewModelScope.launch {
-            val existingIds = _queue.value.map { it.id }.toSet()
-            val more = engine.getRelatedSongs(song, 10).filter { it.id !in existingIds }
-            if (more.isNotEmpty()) {
-                more.forEach { songMap[it.id] = it }
-                c.addMediaItems(more.map(::toMediaItem))
-                syncQueue(c)
-            }
-        }
-    }
-
-    // ---- Navigation ----
-    fun selectTab(tab: RootTab) {
-        _detailStack.value = emptyList()
-        _artistPage.value = null
-        _selectedTab.value = tab
-    }
-
-    fun openDetail(target: DetailTarget) {
-        _showPlayer.value = false
-        _detailStack.value = _detailStack.value + target
-        loadDetailContent(target)
-    }
-
-    fun openArtistByName(name: String) {
-        val cached = _currentArtistCard.value
-        if (cached != null && cached.title.contains(name.split(",", "&").first().trim(), true)) {
-            openDetail(DetailTarget.RemoteCollection(cached))
-            return
+            if (app.ytSession.isSignedIn) syncYouTubeAccount(silent = true)
+            if (app.spotifyAuth.isConnected) refreshSpotifyLibrary(silent = true)
         }
         viewModelScope.launch {
-            showNotice("Opening $name…")
-            val found = engine.findArtistByName(name)
-            if (found != null) {
-                openDetail(DetailTarget.RemoteCollection(found))
-            } else {
-                _showPlayer.value = false
-                selectTab(RootTab.SEARCH)
-                submitSearch(name)
+            playerState.collect { st ->
+                val track = st.currentTrack
+                if (track != null && track.id != lastLyricsTrackId) {
+                    lastLyricsTrackId = track.id
+                    loadLyrics(track)
+                }
             }
         }
     }
 
-    fun popDetail(): Boolean {
-        val stack = _detailStack.value
-        if (stack.isEmpty()) return false
-        val newStack = stack.dropLast(1)
-        _detailStack.value = newStack
-        _artistPage.value = null
-        newStack.lastOrNull()?.let(::loadDetailContent)
+    // ---- Navigation ---------------------------------------------------------
+
+    fun selectTab(tab: AppTab) {
+        _tab.value = tab
+        if (tab == AppTab.SEARCH && _search.value.history.isEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                _search.update { it.copy(history = app.db.getSearchHistory()) }
+            }
+        }
+    }
+
+    fun openRoute(route: DetailRoute) {
+        _backStack.update { it + route }
+        loadDetail(route)
+    }
+
+    fun popRoute(): Boolean {
+        val current = _backStack.value
+        if (current.isEmpty()) return false
+        val next = current.dropLast(1)
+        _backStack.value = next
+        next.lastOrNull()?.let(::loadDetail)
         return true
     }
 
-    fun setPlayerVisible(visible: Boolean) {
-        _showPlayer.value = visible
+    fun openCard(card: BrowseCard) {
+        when (card.kind) {
+            ItemKind.ARTIST -> openRoute(DetailRoute.Artist(card.id, card.title, card.artworkUrl))
+            ItemKind.ALBUM -> openRoute(DetailRoute.RemotePlaylist(card.id, ItemKind.ALBUM, card.title, card.artworkUrl))
+            ItemKind.PLAYLIST -> openRoute(DetailRoute.RemotePlaylist(card.id, ItemKind.PLAYLIST, card.title, card.artworkUrl))
+            ItemKind.LOCAL_PLAYLIST -> {
+                val id = card.id.removePrefix("local:").toLongOrNull() ?: return
+                openRoute(DetailRoute.LocalPlaylist(id, card.title))
+            }
+            ItemKind.LIKED_SONGS -> openRoute(DetailRoute.LikedSongs)
+            ItemKind.DOWNLOADS -> openRoute(DetailRoute.Downloads)
+            ItemKind.HISTORY -> openRoute(DetailRoute.History)
+            ItemKind.SPOTIFY_PLAYLIST -> openRoute(
+                DetailRoute.SpotifyList(
+                    SpotifyPlaylist(card.id, card.title, card.owner, card.artworkUrl),
+                ),
+            )
+            ItemKind.SPOTIFY_LIKED -> openRoute(
+                DetailRoute.SpotifyList(
+                    SpotifyPlaylist(SpotifyClient.LIKED_ID, "Liked Songs", "Spotify", SpotifyClient.LIKED_COVER, isLikedCollection = true),
+                ),
+            )
+            ItemKind.SONG -> Unit
+        }
     }
 
-    private fun loadDetailContent(target: DetailTarget) {
+    // ---- Home ---------------------------------------------------------------
+
+    fun loadHome(params: String?, isRefresh: Boolean = false) {
         viewModelScope.launch {
-            _detailLoading.value = true
-            _artistPage.value = null
-            if (target is DetailTarget.RemoteCollection && target.item.type == BrowseType.ARTIST) {
-                val data = withContext(Dispatchers.IO) { engine.loadArtistPage(target.item) }
-                _artistPage.value = data
-                _detailSongs.value = data.topSongs
-            } else {
-                val list = withContext(Dispatchers.IO) {
-                    when (target) {
-                        DetailTarget.LikedSongs -> db.getLikedSongs()
-                        DetailTarget.Downloads -> db.getDownloads().map { it.first }
-                        DetailTarget.LocalFiles -> app.localScanner.scanAudioFiles()
-                        DetailTarget.History -> {
-                            val local = db.getHistory(100)
-                            if (ytAuth.isSignedIn) {
-                                val remote = runCatching { ytAccount.fetchHistory(maxPages = 2) }.getOrDefault(emptyList())
-                                (remote + local).distinctBy { it.id }
-                            } else local
+            _home.update {
+                it.copy(
+                    loading = !isRefresh && it.shelves.isEmpty(),
+                    refreshing = isRefresh,
+                    selectedChip = params,
+                    error = null,
+                )
+            }
+            runCatching { app.ytEngine.fetchHome(params) }
+                .onSuccess { feed ->
+                    val picks = buildQuickPicks(feed.shelves)
+                    _home.update {
+                        it.copy(
+                            loading = false,
+                            refreshing = false,
+                            chips = if (params == null && feed.chips.isNotEmpty()) feed.chips else it.chips,
+                            shelves = feed.shelves,
+                            quickPicks = picks,
+                            error = null,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _home.update {
+                        it.copy(
+                            loading = false,
+                            refreshing = false,
+                            error = err.message ?: "Could not load YouTube Music home",
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun buildQuickPicks(shelves: List<HomeShelf>): List<BrowseCard> {
+        val out = mutableListOf<BrowseCard>()
+        val lib = _library.value
+        if (lib.likedTracks.isNotEmpty()) {
+            out += BrowseCard("liked", "Liked Songs", "${lib.likedTracks.size} songs", null, ItemKind.LIKED_SONGS)
+        }
+        shelves.flatMap { it.cards }.distinctBy { it.id }.take(8 - out.size).forEach { out += it }
+        if (out.size < 6) {
+            shelves.flatMap { it.tracks }.distinctBy { it.id }.take(8 - out.size).forEach {
+                out += BrowseCard(it.id, it.title, it.artist, it.displayArtwork, ItemKind.SONG)
+            }
+        }
+        return out.take(8)
+    }
+
+    // ---- Search -------------------------------------------------------------
+
+    fun onSearchQueryChange(raw: String) {
+        val url = extractSupportedUrl(raw)
+        _search.update { it.copy(query = raw, detectedUrl = url) }
+        searchDebounceJob?.cancel()
+        if (raw.isBlank()) {
+            _search.update { it.copy(suggestions = emptyList(), results = emptyList(), continuation = null, loading = false) }
+            return
+        }
+        searchDebounceJob = viewModelScope.launch {
+            delay(260L)
+            val sugg = app.ytEngine.fetchSearchSuggestions(raw)
+            _search.update { it.copy(suggestions = sugg) }
+            if (url == null && raw.trim().length >= 2) {
+                executeSearch(raw.trim(), _search.value.filter, saveHistory = false)
+            }
+        }
+    }
+
+    fun submitSearch(query: String = _search.value.query) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        val url = extractSupportedUrl(clean)
+        if (url != null) {
+            openExternalUrl(url)
+            return
+        }
+        _search.update { it.copy(query = clean, suggestions = emptyList(), detectedUrl = null) }
+        executeSearch(clean, _search.value.filter, saveHistory = true)
+    }
+
+    fun selectSearchFilter(filter: SearchFilter) {
+        _search.update { it.copy(filter = filter) }
+        val q = _search.value.query.trim()
+        if (q.isNotEmpty() && extractSupportedUrl(q) == null) {
+            executeSearch(q, filter, saveHistory = false)
+        }
+    }
+
+    fun removeSearchHistory(q: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.db.removeSearchQuery(q)
+            _search.update { it.copy(history = app.db.getSearchHistory()) }
+        }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.db.clearSearchHistory()
+            _search.update { it.copy(history = emptyList()) }
+        }
+    }
+
+    private fun executeSearch(query: String, filter: SearchFilter, saveHistory: Boolean) {
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            _search.update { it.copy(loading = true) }
+            if (saveHistory) {
+                withContext(Dispatchers.IO) { app.db.addSearchQuery(query) }
+                _search.update { it.copy(history = withContext(Dispatchers.IO) { app.db.getSearchHistory() }) }
+            }
+            runCatching { app.ytEngine.search(query, filter) }
+                .onSuccess { (entries, cont) ->
+                    _search.update { it.copy(loading = false, results = entries, continuation = cont) }
+                }
+                .onFailure {
+                    _search.update { it.copy(loading = false) }
+                    toast(it.message ?: "Search failed")
+                }
+        }
+    }
+
+    fun loadMoreSearch() {
+        val cont = _search.value.continuation ?: return
+        if (_search.value.loading) return
+        viewModelScope.launch {
+            _search.update { it.copy(loading = true) }
+            runCatching { app.ytEngine.searchContinuation(cont, _search.value.filter == SearchFilter.VIDEOS) }
+                .onSuccess { (more, nextCont) ->
+                    _search.update { it.copy(loading = false, results = it.results + more, continuation = nextCont) }
+                }
+                .onFailure { _search.update { it.copy(loading = false) } }
+        }
+    }
+
+    // ---- Detail Loading -----------------------------------------------------
+
+    private fun loadDetail(route: DetailRoute) {
+        _detailError.value = null
+        when (route) {
+            DetailRoute.LikedSongs -> {
+                val tracks = _library.value.likedTracks
+                _playlistDetail.value = PlaylistDetail("liked", "Liked Songs", "${tracks.size} songs", kind = ItemKind.LIKED_SONGS, tracks = tracks)
+                _detailLoading.value = false
+            }
+            DetailRoute.Downloads -> {
+                val tracks = _library.value.downloads
+                _playlistDetail.value = PlaylistDetail("downloads", "Downloads", "${tracks.size} offline songs", kind = ItemKind.DOWNLOADS, tracks = tracks)
+                _detailLoading.value = false
+            }
+            DetailRoute.History -> {
+                _detailLoading.value = true
+                viewModelScope.launch {
+                    val local = withContext(Dispatchers.IO) { app.db.getHistory(60) }
+                    val remote = if (app.ytSession.isSignedIn) {
+                        runCatching { app.ytEngine.fetchHistory(2) }.getOrDefault(emptyList())
+                    } else emptyList()
+                    val merged = (remote + local).distinctBy { it.id }
+                    _playlistDetail.value = PlaylistDetail("history", "Recently Played", "${merged.size} songs", kind = ItemKind.HISTORY, tracks = merged)
+                    _detailLoading.value = false
+                }
+            }
+            is DetailRoute.LocalPlaylist -> {
+                val tracks = app.db.getPlaylistTracks(route.localId)
+                val card = _library.value.localPlaylists.firstOrNull { it.id == "local:${route.localId}" }
+                _playlistDetail.value = PlaylistDetail(
+                    id = "local:${route.localId}",
+                    title = card?.title ?: route.titleHint,
+                    subtitle = "Playlist • ${tracks.size} songs",
+                    artworkUrl = card?.artworkUrl ?: tracks.firstOrNull()?.displayArtwork,
+                    tracks = tracks,
+                    kind = ItemKind.LOCAL_PLAYLIST,
+                    isEditable = true,
+                    remotePlaylistId = app.db.getRemotePlaylistId(route.localId),
+                )
+                _detailLoading.value = false
+            }
+            is DetailRoute.RemotePlaylist -> {
+                _detailLoading.value = true
+                _playlistDetail.value = PlaylistDetail(route.browseId, route.titleHint, artworkUrl = route.artworkHint, kind = route.kind)
+                viewModelScope.launch {
+                    runCatching { app.ytEngine.fetchPlaylistOrAlbum(route.browseId, route.kind) }
+                        .onSuccess { detail ->
+                            val isSaved = _library.value.savedCards.any { it.id == route.browseId || it.id == detail.id }
+                            _playlistDetail.value = detail.copy(isSaved = isSaved)
+                            _detailLoading.value = false
                         }
-                        is DetailTarget.UserPlaylist -> db.getPlaylistSongs(target.playlistId, target.name)
-                        is DetailTarget.RemoteCollection -> engine.loadCollectionSongs(target.item)
-                    }
-                }
-                if (target == DetailTarget.LocalFiles) _localSongs.value = list
-                _detailSongs.value = list
-            }
-            _detailLoading.value = false
-        }
-    }
-
-    // ---- Home ----
-    fun loadHome(chip: String = _homeChip.value, force: Boolean = false) {
-        _homeChip.value = chip
-        if (!force && homeCache.containsKey(chip)) {
-            _homeShelves.value = homeCache[chip].orEmpty()
-            _homeError.value = null
-            return
-        }
-        viewModelScope.launch {
-            _homeLoading.value = true
-            _homeError.value = null
-            runCatching {
-                val personalized = if (chip == "All" && ytAuth.isSignedIn) {
-                    runCatching { ytAccount.fetchHomeFeed() }.getOrDefault(emptyList())
-                } else emptyList()
-                if (personalized.isNotEmpty()) personalized
-                else engine.loadHomeShelves(chip.takeIf { it != "All" })
-            }
-                .onSuccess { shelves ->
-                    homeCache[chip] = shelves
-                    _homeShelves.value = shelves
-                    if (shelves.isEmpty()) _homeError.value = "No songs loaded — check internet connection"
-                }
-                .onFailure { _homeError.value = "Could not load YouTube Music feed" }
-            _homeLoading.value = false
-        }
-    }
-
-    // ---- Search ----
-    fun onSearchQueryChange(newQuery: String) {
-        _searchQuery.value = newQuery
-        suggestionJob?.cancel()
-        if (newQuery.isBlank()) {
-            _searchSuggestions.value = emptyList()
-            _searchResults.value = emptyList()
-            return
-        }
-        suggestionJob = viewModelScope.launch {
-            delay(250L)
-            _searchSuggestions.value = engine.getSuggestions(newQuery)
-        }
-    }
-
-    fun setSearchFilter(filter: SearchFilter) {
-        _searchFilter.value = filter
-        if (_searchQuery.value.isNotBlank()) submitSearch(_searchQuery.value)
-    }
-
-    fun submitSearch(query: String = _searchQuery.value) {
-        val q = query.trim()
-        if (q.isEmpty()) return
-        if (
-            com.ankush.spotify.data.YouTubeMusicEngine.isYouTubeUrl(q) ||
-            com.ankush.spotify.data.SpotifyImportClient.isSpotifyUrl(q)
-        ) {
-            openYouTubeLink(q, importPlaylist = false)
-            return
-        }
-        _searchQuery.value = q
-        _searchSuggestions.value = emptyList()
-        viewModelScope.launch {
-            _searchLoading.value = true
-            withContext(Dispatchers.IO) { db.addRecentSearch(q) }
-            _recentSearches.value = withContext(Dispatchers.IO) { db.getRecentSearches() }
-            _searchResults.value = runCatching { engine.search(q, _searchFilter.value) }.getOrDefault(emptyList())
-            _searchLoading.value = false
-        }
-    }
-
-    fun openYouTubeLink(rawInput: String, importPlaylist: Boolean = false) {
-        if (com.ankush.spotify.data.SpotifyImportClient.isSpotifyUrl(rawInput)) {
-            importSpotifyLink(rawInput)
-            return
-        }
-        val parsed = com.ankush.spotify.data.YouTubeMusicEngine.parseYouTubeLink(rawInput)
-        if (parsed == null) {
-            showNotice("Invalid YouTube Music or Spotify link")
-            return
-        }
-        viewModelScope.launch {
-            when (parsed) {
-                is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Video -> {
-                    showNotice("Loading song from link…")
-                    val song = engine.loadSongById(parsed.videoId)
-                    if (song != null) {
-                        playSingleAndRadio(song, "YouTube Music Link")
-                        _showPlayer.value = true
-                        _searchQuery.value = ""
-                    } else {
-                        showNotice("Could not load song from link")
-                    }
-                }
-                is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Playlist -> {
-                    showNotice(if (importPlaylist) "Importing playlist…" else "Opening playlist…")
-                    val loaded = engine.loadPlaylistDetails(parsed.playlistId, parsed.url)
-                    if (loaded == null || loaded.second.isEmpty()) {
-                        showNotice("Could not load playlist (check link or privacy)")
-                        return@launch
-                    }
-                    val (item, tracks) = loaded
-                    if (importPlaylist) {
-                        val plId = withContext(Dispatchers.IO) {
-                            val id = db.createPlaylist(item.title, "Imported from YouTube Music")
-                            tracks.forEach { db.addSongToPlaylist(id, it) }
-                            id
+                        .onFailure {
+                            _detailError.value = it.message ?: "Failed to load"
+                            _detailLoading.value = false
                         }
-                        refreshLibraryState()
-                        _searchQuery.value = ""
-                        showNotice("Imported \"${item.title}\" (${tracks.size} songs)")
-                        openDetail(DetailTarget.UserPlaylist(plId, item.title))
-                    } else {
-                        _searchQuery.value = ""
-                        openDetail(DetailTarget.RemoteCollection(item))
-                    }
                 }
-                is com.ankush.spotify.data.YouTubeMusicEngine.ParsedYouTubeLink.Artist -> {
-                    val artistItem = BrowseItem(
-                        id = parsed.channelId,
-                        title = "Artist",
-                        subtitle = "Artist",
-                        type = BrowseType.ARTIST,
-                        url = parsed.url,
-                    )
-                    _searchQuery.value = ""
-                    openDetail(DetailTarget.RemoteCollection(artistItem))
+            }
+            is DetailRoute.Artist -> {
+                _detailLoading.value = true
+                _artistDetail.value = ArtistDetail(route.channelId, route.nameHint, artworkUrl = route.artworkHint)
+                viewModelScope.launch {
+                    runCatching { app.ytEngine.fetchArtist(route.channelId) }
+                        .onSuccess {
+                            _artistDetail.value = it
+                            _detailLoading.value = false
+                        }
+                        .onFailure {
+                            _detailError.value = it.message ?: "Failed to load artist"
+                            _detailLoading.value = false
+                        }
+                }
+            }
+            is DetailRoute.SpotifyList -> {
+                _detailLoading.value = true
+                _playlistDetail.value = PlaylistDetail(
+                    id = "sp:${route.playlist.id}",
+                    title = route.playlist.name,
+                    subtitle = route.playlist.owner ?: "Spotify",
+                    artworkUrl = route.playlist.imageUrl,
+                    kind = if (route.playlist.isLikedCollection) ItemKind.SPOTIFY_LIKED else ItemKind.SPOTIFY_PLAYLIST,
+                )
+                viewModelScope.launch {
+                    runCatching {
+                        app.spotifyClient.fetchPlaylistTracks(route.playlist.id) { partial ->
+                            _spotifyTrackCache[route.playlist.id] = partial
+                            val preview = partial.map(::spotifyTrackAsPreview)
+                            _playlistDetail.update {
+                                it?.copy(
+                                    tracks = preview,
+                                    subtitle = "Spotify • ${preview.size} songs (plays ad-free via YouTube Music)",
+                                )
+                            }
+                        }
+                    }.onSuccess { full ->
+                        _spotifyTrackCache[route.playlist.id] = full
+                        val preview = full.map(::spotifyTrackAsPreview)
+                        _playlistDetail.update {
+                            it?.copy(
+                                tracks = preview,
+                                subtitle = "Spotify • ${preview.size} songs (plays ad-free via YouTube Music)",
+                            )
+                        }
+                        _detailLoading.value = false
+                    }.onFailure { err ->
+                        _detailError.value = err.message ?: "Could not load Spotify playlist"
+                        _detailLoading.value = false
+                    }
                 }
             }
         }
     }
 
-    fun importSpotifyLink(rawUrl: String) {
+    private fun spotifyTrackAsPreview(t: SpotifyTrack): Track = Track(
+        id = "sp:${t.id}",
+        title = t.title,
+        artist = t.artist,
+        album = t.album,
+        durationMs = t.durationMs,
+        artworkUrl = t.imageUrl,
+    )
+
+    // ---- Playback & Spotify track matching ---------------------------------
+
+    fun playTrack(track: Track, context: List<Track> = listOf(track)) {
+        if (track.id.startsWith("sp:")) {
+            playSpotifyTrack(track, context)
+            return
+        }
+        val cleanList = context.filterNot { it.id.startsWith("sp:") }.ifEmpty { listOf(track) }
+        val idx = cleanList.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        app.playerController.playTracks(cleanList, idx)
+    }
+
+    private fun playSpotifyTrack(track: Track, context: List<Track>) {
         viewModelScope.launch {
-            showNotice("Reading Spotify link…")
-            val fetched = spotifyImport.fetchFromLink(rawUrl)
-            if (fetched == null || fetched.tracks.isEmpty()) {
-                showNotice("Could not read Spotify link — try opening it in Spotify Login & Import")
+            toast("Matching \"${track.title}\" on YouTube Music…")
+            val sp = SpotifyTrack(
+                id = track.id.removePrefix("sp:"),
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                durationMs = track.durationMs,
+                imageUrl = track.artworkUrl,
+            )
+            val matched = app.spotifyMatcher.match(sp)
+            if (matched == null) {
+                toast("Could not find a match on YouTube Music")
                 return@launch
             }
-            _searchQuery.value = ""
-            if (fetched.isSingleTrack) {
-                val matched = spotifyImport.matchTracksOnYouTube(fetched.tracks, "Spotify Link")
-                val first = matched.firstOrNull()
-                if (first != null) {
-                    playSingleAndRadio(first, "Spotify Link")
-                    _showPlayer.value = true
-                    showNotice("Playing \"${first.title}\" ad-free via YouTube Music")
-                } else {
-                    showNotice("Could not find track on YouTube Music")
+            app.playerController.playTracks(listOf(matched), 0)
+            // Resolve next few tracks from the Spotify playlist in the background.
+            val startIdx = context.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+            val upcoming = context.drop(startIdx + 1).take(12).filter { it.id.startsWith("sp:") }
+            if (upcoming.isNotEmpty()) {
+                val sem = Semaphore(2)
+                val resolvedNext = coroutineScope {
+                    upcoming.map { t ->
+                        async {
+                            sem.withPermit {
+                                app.spotifyMatcher.match(
+                                    SpotifyTrack(t.id.removePrefix("sp:"), t.title, t.artist, t.album, t.durationMs, t.artworkUrl),
+                                )
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
                 }
-            } else {
-                importSpotifyTracks(fetched.title, fetched.tracks, intoLiked = false)
+                app.playerController.appendToQueue(resolvedNext)
             }
         }
     }
 
-    fun importSpotifyTracks(
-        title: String,
-        seeds: List<com.ankush.spotify.data.SpotifyTrackSeed>,
-        intoLiked: Boolean,
-    ) {
+    fun startRadio(track: Track) {
         viewModelScope.launch {
-            if (seeds.isEmpty()) {
-                showNotice("No visible Spotify tracks found — scroll list slightly and tap Import again")
-                return@launch
-            }
-            val capped = seeds.take(80)
-            showNotice("Matching ${capped.size} Spotify songs on YouTube Music…")
-            val label = if (intoLiked) "Spotify Likes" else title
-            var lastTick = 0
-            val matched = spotifyImport.matchTracksOnYouTube(capped, label) { done, total ->
-                if (done == total || done - lastTick >= 8) {
-                    lastTick = done
-                    showNotice("Importing \"$title\"… ($done/$total)")
-                }
+            val real = if (track.id.startsWith("sp:")) {
+                app.spotifyMatcher.match(SpotifyTrack(track.id.removePrefix("sp:"), track.title, track.artist, track.album, track.durationMs, track.artworkUrl))
+                    ?: return@launch toast("Could not start radio")
+            } else track
+            toast("Starting radio…")
+            val radio = app.ytEngine.fetchWatchRadio(real.id)
+            if (radio.isEmpty()) app.playerController.playTracks(listOf(real), 0)
+            else app.playerController.playTracks(radio, 0)
+        }
+    }
+
+    fun playAllSpotifyImported(title: String, tracks: List<SpotifyTrack>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            toast("Matching ${tracks.size.coerceAtMost(60)} Spotify tracks on YouTube Music…")
+            val sem = Semaphore(3)
+            val matched = coroutineScope {
+                tracks.take(60).map { t ->
+                    async { sem.withPermit { app.spotifyMatcher.match(t) } }
+                }.awaitAll().filterNotNull()
             }
             if (matched.isEmpty()) {
-                showNotice("No matching songs found on YouTube Music")
+                toast("No matches found on YouTube Music")
                 return@launch
             }
-            if (intoLiked) {
-                withContext(Dispatchers.IO) {
-                    val now = System.currentTimeMillis()
-                    matched.forEachIndexed { idx, s ->
-                        db.upsertLikedSong(s, likedAtMs = now - idx * 10L)
-                    }
-                }
-                refreshLibraryState()
-                showNotice("Imported ${matched.size} Spotify Likes (ad-free)")
-                openDetail(DetailTarget.LikedSongs)
-            } else {
-                val plId = withContext(Dispatchers.IO) {
-                    val id = db.createPlaylist(title, "Imported from Spotify (${matched.size} songs)")
-                    matched.forEach { db.addSongToPlaylist(id, it) }
-                    id
-                }
-                refreshLibraryState()
-                showNotice("Imported \"$title\" (${matched.size} songs)")
-                openDetail(DetailTarget.UserPlaylist(plId, title))
+            val localId = withContext(Dispatchers.IO) {
+                val id = app.db.createPlaylist(title, artworkUrl = matched.firstOrNull()?.displayArtwork)
+                matched.forEach { app.db.addTrackToPlaylist(id, it) }
+                id
             }
+            reloadLocalLibrary()
+            toast("Imported ${matched.size} songs to \"$title\"")
+            openRoute(DetailRoute.LocalPlaylist(localId, title))
         }
     }
 
-    fun startRadioFromSong(song: Song) {
-        if (song.isLocal) return
-        viewModelScope.launch {
-            showNotice("Starting radio for \"${song.title}\"…")
-            val radio = if (ytAuth.isSignedIn) {
-                runCatching { ytAccount.fetchWatchRadio(song.id, 18) }.getOrDefault(emptyList())
-                    .ifEmpty { engine.getRelatedSongs(song, 15) }
-            } else {
-                engine.getRelatedSongs(song, 15)
+    // ---- External Links (YouTube & Spotify) --------------------------------
+
+    fun openExternalUrl(rawInput: String) {
+        val url = extractSupportedUrl(rawInput) ?: rawInput.trim()
+        if (SpotifyClient.isSpotifyUrl(url)) {
+            viewModelScope.launch {
+                toast("Loading Spotify link…")
+                runCatching { app.spotifyClient.fetchPublicEmbedLink(url) }
+                    .onSuccess { embed ->
+                        if (embed.tracks.size == 1) {
+                            val match = app.spotifyMatcher.match(embed.tracks.first())
+                            if (match != null) {
+                                app.playerController.playTracks(listOf(match), 0)
+                                toast("Playing \"${match.title}\" ad-free")
+                            } else toast("No YouTube Music match found")
+                        } else {
+                            playAllSpotifyImported(embed.title, embed.tracks)
+                        }
+                    }
+                    .onFailure { toast(it.message ?: "Failed to load Spotify link") }
             }
-            val queueList = (listOf(song) + radio).distinctBy { it.id }
-            playQueue(queueList, 0, "${song.title} Radio")
-            _showPlayer.value = true
+            return
         }
-    }
 
-    fun ensureLiked(song: Song) {
-        if (song.id in _likedIds.value) return
-        toggleLike(song)
-    }
-
-    fun removeRecentSearch(query: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.removeRecentSearch(query)
-            _recentSearches.value = db.getRecentSearches()
-        }
-    }
-
-    fun clearRecentSearches() {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.clearRecentSearches()
-            _recentSearches.value = emptyList()
-        }
-    }
-
-    // ---- Library ----
-    fun refreshLibraryState() {
-        viewModelScope.launch(Dispatchers.IO) {
-            downloads.refreshDownloadedIds()
-            _likedSongs.value = db.getLikedSongs()
-            _likedIds.value = db.getLikedIds()
-            _playlists.value = db.getPlaylists()
-            _downloadedSongs.value = db.getDownloads().map { it.first }
-            _history.value = db.getHistory()
-            _recentSearches.value = db.getRecentSearches()
-            _savedCollections.value = db.getSavedCollections()
-        }
-    }
-
-    fun scanLocalFiles() {
-        viewModelScope.launch {
-            val songs = app.localScanner.scanAudioFiles()
-            _localSongs.value = songs
-            if (_detailStack.value.lastOrNull() == DetailTarget.LocalFiles) _detailSongs.value = songs
-            showNotice("Found ${songs.size} local audio files")
-        }
-    }
-
-    fun toggleLike(song: Song) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val liked = db.toggleLike(song)
-            _likedSongs.value = db.getLikedSongs()
-            _likedIds.value = db.getLikedIds()
-            if (_detailStack.value.lastOrNull() == DetailTarget.LikedSongs) _detailSongs.value = _likedSongs.value
-            val synced = if (!song.isLocal && ytAuth.isSignedIn) {
-                runCatching { ytAccount.setLikeStatus(song.id, liked) }.getOrDefault(false)
-            } else false
-            val suffix = if (synced) " • YouTube Music" else ""
-            showNotice((if (liked) "Added to Liked Songs" else "Removed from Liked Songs") + suffix)
-        }
-    }
-
-    fun onYouTubeSignedIn(session: com.ankush.spotify.ui.screens.YtSessionPayload) {
-        ytAuth.saveSession(
-            rawCookie = session.cookie,
-            visitorData = session.visitorData,
-            dataSyncId = session.dataSyncId,
-            clientVersion = session.clientVersion,
-            authUser = session.authUser,
-            pageId = session.pageId,
-        )
-        showNotice("Connected! Syncing YouTube Music…")
-        homeCache.remove("All")
-        syncYouTubeAccount(showSuccessToast = true)
-    }
-
-    fun syncYouTubeAccount(showSuccessToast: Boolean = true) {
-        if (!ytAuth.isSignedIn || _ytSyncing.value) return
-        viewModelScope.launch {
-            _ytSyncing.value = true
-            runCatching {
-                val res = ytAccount.syncFullLibrary()
-                withContext(Dispatchers.IO) {
-                    val now = System.currentTimeMillis()
-                    res.likedSongs.forEachIndexed { idx, song ->
-                        db.upsertLikedSong(song, likedAtMs = now - idx * 10L)
-                    }
-                    res.playlists.forEachIndexed { idx, col ->
-                        db.upsertSavedCollection(col, savedAtMs = now - idx * 10L)
-                    }
-                    res.albums.forEachIndexed { idx, col ->
-                        db.upsertSavedCollection(col, savedAtMs = now - (1000 + idx) * 10L)
-                    }
-                    res.artists.forEachIndexed { idx, col ->
-                        db.upsertSavedCollection(col, savedAtMs = now - (2000 + idx) * 10L)
-                    }
-                }
-                ytAuth.recordSync(
-                    likedCount = res.likedSongs.size,
-                    playlistCount = res.playlists.size,
-                    albumCount = res.albums.size,
-                    artistCount = res.artists.size,
-                    error = res.error,
-                )
-                refreshLibraryState()
-                if (_homeChip.value == "All") loadHome("All", force = true)
-                if (showSuccessToast) {
-                    if (res.error != null) {
-                        showNotice(res.error)
-                    } else {
-                        showNotice("Synced ${res.likedSongs.size} likes, ${res.playlists.size} playlists, ${res.albums.size} albums")
-                    }
-                }
-            }.onFailure {
-                ytAuth.setLastError("Sync failed — check internet or sign in again")
-                if (showSuccessToast) showNotice("Could not sync YouTube Music — try signing in again")
-            }
-            _ytSyncing.value = false
-        }
-    }
-
-    fun signOutYouTube() {
-        ytAuth.signOut()
-        homeCache.remove("All")
-        loadHome("All", force = true)
-        showNotice("Disconnected YouTube Music account")
-    }
-
-    fun toggleSaveCollection(item: BrowseItem) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val saved = db.toggleSaveCollection(item)
-            _savedCollections.value = db.getSavedCollections()
-            val synced = if (item.type == BrowseType.ARTIST && ytAuth.isSignedIn) {
-                runCatching { ytAccount.setArtistSubscribed(item.id, saved) }.getOrDefault(false)
-            } else false
-            val suffix = if (synced) " • YouTube Music" else ""
-            showNotice((if (saved) "Saved to Your Library" else "Removed from Your Library") + suffix)
-        }
-    }
-
-    fun createPlaylist(name: String, description: String = "") {
-        if (name.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val localId = db.createPlaylist(name, description)
-            var synced = false
-            if (ytAuth.isSignedIn) {
-                val remoteId = runCatching { ytAccount.createPlaylist(name, description) }.getOrNull()
-                if (!remoteId.isNullOrBlank()) {
-                    db.setRemotePlaylistId(localId, remoteId)
-                    synced = true
+        val listId = extractYouTubePlaylistId(url)
+        val videoId = extractYouTubeVideoId(url)
+        if (listId != null && videoId == null) {
+            openRoute(DetailRoute.RemotePlaylist("VL$listId", ItemKind.PLAYLIST, "YouTube Playlist", null))
+        } else if (videoId != null) {
+            viewModelScope.launch {
+                toast("Opening YouTube Music track…")
+                val queue = app.ytEngine.fetchWatchRadio(videoId)
+                if (queue.isNotEmpty()) {
+                    val idx = queue.indexOfFirst { it.id == videoId }.coerceAtLeast(0)
+                    app.playerController.playTracks(queue, idx)
+                } else {
+                    app.playerController.playTracks(
+                        listOf(Track(id = videoId, title = "YouTube Track", artist = "YouTube Music")),
+                        0,
+                    )
                 }
             }
-            _playlists.value = db.getPlaylists()
-            showNotice("Playlist \"$name\" created" + if (synced) " • YouTube Music" else "")
-        }
-    }
-
-    fun renamePlaylist(playlistId: Long, newName: String) {
-        if (newName.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            db.renamePlaylist(playlistId, newName)
-            val remoteId = db.getRemotePlaylistId(playlistId)
-            val synced = if (!remoteId.isNullOrBlank() && ytAuth.isSignedIn) {
-                runCatching { ytAccount.renamePlaylist(remoteId, newName) }.getOrDefault(false)
-            } else false
-            _playlists.value = db.getPlaylists()
-            _detailStack.value = _detailStack.value.map {
-                if (it is DetailTarget.UserPlaylist && it.playlistId == playlistId) {
-                    it.copy(name = newName.trim())
-                } else it
-            }
-            showNotice("Renamed to \"$newName\"" + if (synced) " • YouTube Music" else "")
-        }
-    }
-
-    fun deletePlaylist(playlistId: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val remoteId = db.getRemotePlaylistId(playlistId)
-            if (!remoteId.isNullOrBlank() && ytAuth.isSignedIn) {
-                runCatching { ytAccount.deletePlaylist(remoteId) }
-            }
-            db.deleteRemotePlaylistMap(playlistId)
-            db.deletePlaylist(playlistId)
-            _playlists.value = db.getPlaylists()
-            if ((_detailStack.value.lastOrNull() as? DetailTarget.UserPlaylist)?.playlistId == playlistId) popDetail()
-            showNotice("Playlist deleted")
-        }
-    }
-
-    fun addSongToPlaylist(playlistId: Long, song: Song) {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.addSongToPlaylist(playlistId, song)
-            val remoteId = db.getRemotePlaylistId(playlistId)
-            val synced = if (!song.isLocal && !remoteId.isNullOrBlank() && ytAuth.isSignedIn) {
-                runCatching { ytAccount.addSongToPlaylist(remoteId, song.id) }.getOrDefault(false)
-            } else false
-            _playlists.value = db.getPlaylists()
-            val cur = _detailStack.value.lastOrNull()
-            if (cur is DetailTarget.UserPlaylist && cur.playlistId == playlistId) {
-                _detailSongs.value = db.getPlaylistSongs(playlistId, cur.name)
-            }
-            showNotice("Added to playlist" + if (synced) " • YouTube Music" else "")
-        }
-    }
-
-    fun removeSongFromPlaylist(playlistId: Long, song: Song) {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.removeSongFromPlaylist(playlistId, song.id)
-            val remoteId = db.getRemotePlaylistId(playlistId)
-            if (!song.isLocal && !remoteId.isNullOrBlank() && ytAuth.isSignedIn) {
-                runCatching { ytAccount.removeSongFromPlaylist(remoteId, song.id) }
-            }
-            _playlists.value = db.getPlaylists()
-            val cur = _detailStack.value.lastOrNull()
-            if (cur is DetailTarget.UserPlaylist && cur.playlistId == playlistId) {
-                _detailSongs.value = db.getPlaylistSongs(playlistId, cur.name)
-            }
-            showNotice("Removed from playlist")
-        }
-    }
-
-    fun downloadSong(song: Song) {
-        if (song.isLocal) return
-        if (downloads.getLocalFileFor(song.id) != null) {
-            downloads.deleteDownload(song.id)
-            refreshLibraryState()
-            showNotice("Removed download")
         } else {
-            showNotice("Downloading \"${song.title}\"…")
-            downloads.startDownload(song) {
-                refreshLibraryState()
-                showNotice("Downloaded \"${song.title}\"")
+            toast("Paste a valid YouTube, YouTube Music, or Spotify link")
+        }
+    }
+
+    // ---- Likes, Playlists, Follows, Downloads -------------------------------
+
+    fun toggleLike(track: Track) {
+        if (track.id.startsWith("sp:")) {
+            viewModelScope.launch {
+                val match = app.spotifyMatcher.match(SpotifyTrack(track.id.removePrefix("sp:"), track.title, track.artist, track.album, track.durationMs, track.artworkUrl))
+                    ?: return@launch toast("Could not match song")
+                toggleLike(match)
             }
+            return
+        }
+        val currentlyLiked = track.id in _likedIds.value
+        val next = !currentlyLiked
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.db.setLiked(track, next) }
+            reloadLocalLibrary()
+            if (app.ytSession.isSignedIn) {
+                runCatching { app.ytEngine.setLiked(track.id, next) }
+                    .onFailure { toast("Saved locally; YT sync failed: ${it.message}") }
+            }
+            toast(if (next) "Added to Liked Songs" else "Removed from Liked Songs")
+        }
+    }
+
+    fun ensureLiked(track: Track) {
+        if (track.id !in _likedIds.value) toggleLike(track)
+    }
+
+    fun createPlaylist(name: String, seedTrack: Track? = null) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val remoteId = if (app.ytSession.isSignedIn) {
+                runCatching {
+                    app.ytEngine.createPlaylist(clean, videoIds = listOfNotNull(seedTrack?.id?.takeUnless { it.startsWith("sp:") }))
+                }.getOrNull()
+            } else null
+            val localId = withContext(Dispatchers.IO) {
+                val id = app.db.createPlaylist(clean, remoteId = remoteId, artworkUrl = seedTrack?.displayArtwork)
+                if (seedTrack != null && !seedTrack.id.startsWith("sp:")) {
+                    app.db.addTrackToPlaylist(id, seedTrack)
+                }
+                id
+            }
+            reloadLocalLibrary()
+            toast(if (remoteId != null) "Created & synced \"$clean\"" else "Created \"$clean\"")
+            if (_tab.value == AppTab.LIBRARY) openRoute(DetailRoute.LocalPlaylist(localId, clean))
+        }
+    }
+
+    fun renamePlaylist(localId: Long, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            val remoteId = withContext(Dispatchers.IO) {
+                app.db.renamePlaylist(localId, clean)
+                app.db.getRemotePlaylistId(localId)
+            }
+            if (remoteId != null && app.ytSession.isSignedIn) {
+                runCatching { app.ytEngine.renamePlaylist(remoteId, clean) }
+                    .onFailure { toast("Renamed locally; YT sync failed") }
+            }
+            reloadLocalLibrary()
+            _playlistDetail.update { it?.copy(title = clean) }
+            toast("Renamed to \"$clean\"")
+        }
+    }
+
+    fun deletePlaylist(localId: Long) {
+        viewModelScope.launch {
+            val remoteId = withContext(Dispatchers.IO) {
+                val r = app.db.getRemotePlaylistId(localId)
+                app.db.deletePlaylist(localId)
+                r
+            }
+            if (remoteId != null && app.ytSession.isSignedIn) {
+                runCatching { app.ytEngine.deletePlaylist(remoteId) }
+            }
+            reloadLocalLibrary()
+            popRoute()
+            toast("Playlist deleted")
+        }
+    }
+
+    fun addTrackToPlaylist(localId: Long, track: Track) {
+        viewModelScope.launch {
+            val resolved = if (track.id.startsWith("sp:")) {
+                app.spotifyMatcher.match(SpotifyTrack(track.id.removePrefix("sp:"), track.title, track.artist, track.album, track.durationMs, track.artworkUrl))
+                    ?: return@launch toast("Could not match song")
+            } else track
+            val remoteId = withContext(Dispatchers.IO) { app.db.getRemotePlaylistId(localId) }
+            val setId = if (remoteId != null && app.ytSession.isSignedIn) {
+                runCatching { app.ytEngine.addSongsToPlaylist(remoteId, listOf(resolved.id))[resolved.id] }.getOrNull()
+            } else null
+            withContext(Dispatchers.IO) { app.db.addTrackToPlaylist(localId, resolved, setId) }
+            reloadLocalLibrary()
+            toast("Added to playlist")
+        }
+    }
+
+    fun removeTrackFromPlaylist(localId: Long, track: Track) {
+        viewModelScope.launch {
+            val remoteId = withContext(Dispatchers.IO) { app.db.getRemotePlaylistId(localId) }
+            withContext(Dispatchers.IO) { app.db.removeTrackFromPlaylist(localId, track.id) }
+            if (remoteId != null && app.ytSession.isSignedIn) {
+                runCatching { app.ytEngine.removeSongFromPlaylist(remoteId, track.id, track.setVideoId) }
+            }
+            reloadLocalLibrary()
+            _playlistDetail.update { d -> d?.copy(tracks = d.tracks.filterNot { it.id == track.id }) }
+            toast("Removed from playlist")
+        }
+    }
+
+    fun toggleSaveRemotePlaylistOrAlbum(detail: PlaylistDetail) {
+        val next = !detail.isSaved
+        viewModelScope.launch {
+            val card = BrowseCard(detail.id, detail.title, detail.subtitle, detail.artworkUrl, detail.kind, detail.remotePlaylistId)
+            withContext(Dispatchers.IO) {
+                if (next) app.db.upsertSavedCard(card) else app.db.deleteSavedCard(detail.id)
+            }
+            _playlistDetail.update { it?.copy(isSaved = next) }
+            reloadLocalLibrary()
+            val pid = detail.remotePlaylistId
+            if (pid != null && app.ytSession.isSignedIn) {
+                runCatching { app.ytEngine.setSavedPlaylistOrAlbum(pid, next) }
+                    .onFailure { toast("Updated locally; YT sync failed") }
+            }
+            toast(if (next) "Saved to Library" else "Removed from Library")
+        }
+    }
+
+    fun toggleArtistFollow(artist: ArtistDetail) {
+        val next = !artist.isSubscribed
+        viewModelScope.launch {
+            val card = BrowseCard(artist.id, artist.name, "Artist", artist.artworkUrl, ItemKind.ARTIST)
+            withContext(Dispatchers.IO) {
+                if (next) app.db.upsertSavedCard(card) else app.db.deleteSavedCard(artist.id)
+            }
+            _artistDetail.update { it?.copy(isSubscribed = next) }
+            reloadLocalLibrary()
+            if (app.ytSession.isSignedIn) {
+                runCatching { app.ytEngine.setArtistSubscribed(artist.id, next) }
+                    .onFailure { toast("Updated locally; YT sync failed") }
+            }
+            toast(if (next) "Following ${artist.name}" else "Unfollowed ${artist.name}")
+        }
+    }
+
+    fun downloadTrack(track: Track) {
+        if (track.id.startsWith("sp:")) return toast("Play or import this Spotify track first")
+        viewModelScope.launch {
+            toast("Downloading \"${track.title}\"…")
+            app.offlineDownloader.download(track)
+                .onSuccess {
+                    reloadLocalLibrary()
+                    toast("Downloaded \"${track.title}\"")
+                }
+                .onFailure { toast("Download failed: ${it.message}") }
+        }
+    }
+
+    fun removeDownload(trackId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.offlineDownloader.remove(trackId)
+            reloadLocalLibrary()
+            toast("Removed download")
         }
     }
 
     fun clearAllDownloads() {
         viewModelScope.launch(Dispatchers.IO) {
-            downloads.clearAllDownloads()
-            refreshLibraryState()
-            showNotice("Cleared all downloads")
+            app.offlineDownloader.clearAll()
+            reloadLocalLibrary()
+            toast("Cleared all downloads")
         }
     }
 
-    fun clearStreamCache() {
+    // ---- Library Filters & Sync --------------------------------------------
+
+    fun setLibraryFilter(filter: String) {
+        _library.update { it.copy(selectedFilter = filter) }
+    }
+
+    fun cycleLibrarySort() {
+        val all = LibrarySort.entries
+        val next = all[(all.indexOf(_library.value.sort) + 1) % all.size]
+        _library.update { it.copy(sort = next) }
+    }
+
+    fun reloadLocalLibrary() {
         viewModelScope.launch(Dispatchers.IO) {
-            val dir = File(app.cacheDir, "audio_stream_cache")
-            runCatching { dir.deleteRecursively() }
-            showNotice("Cleared streaming cache")
-        }
-    }
-
-    fun exportLibraryBackup(): String {
-        val root = JSONObject()
-        val likedArr = JSONArray()
-        _likedSongs.value.forEach { s ->
-            likedArr.put(
-                JSONObject().put("id", s.id).put("title", s.title).put("artist", s.artist).put("art", s.artworkUrl),
-            )
-        }
-        val plArr = JSONArray()
-        _playlists.value.forEach { p ->
-            val obj = JSONObject().put("name", p.name)
-            val sArr = JSONArray()
-            db.getPlaylistSongs(p.id, p.name).forEach { s ->
-                sArr.put(JSONObject().put("id", s.id).put("title", s.title).put("artist", s.artist))
+            val liked = app.db.getLikedTracks()
+            val localP = app.db.getLocalPlaylists()
+            val saved = app.db.getSavedCards()
+            val dl = app.db.getDownloads()
+            val hist = app.db.getHistory(40)
+            _likedIds.value = liked.map { it.id }.toSet()
+            _library.update {
+                it.copy(
+                    likedTracks = liked,
+                    localPlaylists = localP,
+                    savedCards = saved,
+                    downloads = dl,
+                    history = hist,
+                )
             }
-            obj.put("songs", sArr)
-            plArr.put(obj)
-        }
-        root.put("liked", likedArr).put("playlists", plArr)
-        return root.toString(2)
-    }
-
-    fun clearHistory() {
-        viewModelScope.launch(Dispatchers.IO) {
-            db.clearHistory()
-            _history.value = emptyList()
-            if (_detailStack.value.lastOrNull() == DetailTarget.History) _detailSongs.value = emptyList()
-            showNotice("Listening history cleared")
         }
     }
 
-    fun offlineStorageMb(): String {
-        val bytes = downloads.totalOfflineSizeBytes()
-        return "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    // ---- YouTube Music Account ---------------------------------------------
+
+    fun onYouTubeSignedIn(captured: YtCapturedSession) {
+        app.ytSession.saveSession(captured)
+        app.ytEngine.onSessionChanged()
+        app.streamEngine.onAccountChanged()
+        syncYouTubeAccount(silent = false)
+        loadHome(null, isRefresh = true)
     }
 
-    fun streamCacheMb(): String {
-        val dir = File(app.cacheDir, "audio_stream_cache")
-        val bytes = if (dir.exists()) dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
-        return "%.1f MB".format(bytes / (1024.0 * 1024.0))
-    }
-
-    // ---- Playback ----
-    fun playQueue(songs: List<Song>, startIndex: Int = 0, sourceLabel: String? = null) {
-        if (songs.isEmpty()) return
-        val normalized = if (sourceLabel != null) songs.map { it.copy(sourceLabel = sourceLabel) } else songs
-        normalized.forEach { songMap[it.id] = it }
-        val safeIdx = startIndex.coerceIn(0, normalized.lastIndex)
-        val c = controller ?: run {
-            showNotice("Player starting, please tap again")
+    fun syncYouTubeAccount(silent: Boolean = false) {
+        if (!app.ytSession.isSignedIn) {
+            if (!silent) toast("Sign in to YouTube Music first")
             return
         }
-        c.setMediaItems(normalized.map(::toMediaItem), safeIdx, 0L)
-        c.prepare()
-        c.play()
-        val chosen = normalized[safeIdx]
-        _currentSong.value = chosen
-        _durationMs.value = chosen.durationMs
-        _positionMs.value = 0L
-        onTrackStarted(chosen)
-        maybeExtendQueue(c, chosen)
-    }
-
-    fun playSingleAndRadio(song: Song, sourceLabel: String = song.sourceLabel) {
-        playQueue(listOf(song.copy(sourceLabel = sourceLabel)), 0)
-    }
-
-    fun addToQueueNext(song: Song) {
-        songMap[song.id] = song
-        val c = controller ?: return
-        val idx = (c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount)
-        c.addMediaItem(idx, toMediaItem(song))
-        syncQueue(c)
-        showNotice("Playing next: ${song.title}")
-    }
-
-    fun addToQueueEnd(song: Song) {
-        songMap[song.id] = song
-        val c = controller ?: return
-        c.addMediaItem(toMediaItem(song))
-        syncQueue(c)
-        showNotice("Added to queue")
-    }
-
-    fun togglePlayPause() {
-        val c = controller ?: return
-        if (c.isPlaying) c.pause() else c.play()
-    }
-
-    fun next() {
-        controller?.let {
-            if (it.hasNextMediaItem()) {
-                it.seekToNextMediaItem()
-                it.play()
-            }
+        viewModelScope.launch {
+            _library.update { it.copy(syncing = true) }
+            runCatching { app.ytEngine.syncFullLibrary() }
+                .onSuccess { sync ->
+                    withContext(Dispatchers.IO) {
+                        app.db.replaceLikedTracks(sync.likedTracks)
+                        app.db.replaceSavedCards(ItemKind.PLAYLIST, sync.playlists)
+                        app.db.replaceSavedCards(ItemKind.ALBUM, sync.albums)
+                        app.db.replaceSavedCards(ItemKind.ARTIST, sync.artists)
+                    }
+                    reloadLocalLibrary()
+                    _library.update { it.copy(syncing = false) }
+                    if (!silent) toast("Synced ${sync.likedTracks.size} likes & ${sync.playlists.size} playlists")
+                }
+                .onFailure { err ->
+                    app.ytSession.setError(err.message)
+                    _library.update { it.copy(syncing = false) }
+                    if (!silent) toast("YT sync failed: ${err.message}")
+                }
         }
     }
 
-    fun previous() {
-        controller?.let {
-            if (it.currentPosition > 3000L || !it.hasPreviousMediaItem()) it.seekTo(0L) else it.seekToPreviousMediaItem()
+    fun loadAccountChannels() {
+        viewModelScope.launch {
+            _channels.value = app.ytEngine.fetchChannels()
         }
     }
 
-    fun seekToFraction(fraction: Float) {
-        val c = controller ?: return
-        val dur = c.duration
-        if (dur > 0L) c.seekTo((fraction.coerceIn(0f, 1f) * dur).toLong())
+    fun selectBrandChannel(channel: AccountChannel) {
+        app.ytSession.selectChannel(channel.name, channel.pageId, channel.dataSyncId, channel.authUser)
+        app.ytEngine.onSessionChanged()
+        app.streamEngine.onAccountChanged()
+        syncYouTubeAccount(silent = false)
+        loadHome(null, isRefresh = true)
+        toast("Switched to ${channel.name}")
     }
 
-    fun seekToMs(ms: Long) {
-        controller?.seekTo(ms.coerceAtLeast(0L))
+    fun signOutYouTube() {
+        app.ytSession.clear()
+        app.ytEngine.onSessionChanged()
+        app.streamEngine.onAccountChanged()
+        _channels.value = emptyList()
+        loadHome(null, isRefresh = true)
+        toast("Signed out of YouTube Music")
     }
 
-    fun toggleShuffle() {
-        val c = controller ?: return
-        c.shuffleModeEnabled = !c.shuffleModeEnabled
+    // ---- Spotify Account ---------------------------------------------------
+
+    fun onSpotifyTokenCaptured(spDc: String) {
+        app.spotifyAuth.saveSpDc(spDc)
+        app.spotifyTokens.invalidate()
+        refreshSpotifyLibrary(silent = false)
     }
 
-    fun cycleRepeat() {
-        val c = controller ?: return
-        c.repeatMode = when (c.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+    fun refreshSpotifyLibrary(silent: Boolean = false) {
+        if (!app.spotifyAuth.isConnected) return
+        viewModelScope.launch {
+            _library.update { it.copy(spotifyLoading = true) }
+            runCatching { app.spotifyClient.fetchLibraryPlaylists() }
+                .onSuccess { list ->
+                    _library.update { it.copy(spotifyPlaylists = list, spotifyLoading = false) }
+                    if (!silent) toast("Loaded ${list.size - 1} Spotify playlists + Liked Songs")
+                }
+                .onFailure { err ->
+                    app.spotifyAuth.setError(err.message)
+                    _library.update { it.copy(spotifyLoading = false) }
+                    if (!silent) toast("Spotify sync failed: ${err.message}")
+                }
         }
     }
 
-    fun setPlaybackSpeed(speed: Float) {
-        settings.setPlaybackSpeed(speed)
-        controller?.setPlaybackSpeed(speed)
-        showNotice("Speed: ${"%.2f".format(speed).trimEnd('0').trimEnd('.')}x")
+    fun signOutSpotify() {
+        app.spotifyAuth.clear()
+        app.spotifyTokens.invalidate()
+        _spotifyTrackCache.clear()
+        _library.update { it.copy(spotifyPlaylists = emptyList()) }
+        toast("Disconnected Spotify")
     }
 
-    fun jumpToQueueIndex(index: Int) {
-        val c = controller ?: return
-        if (index in 0 until c.mediaItemCount) {
-            c.seekTo(index, 0L)
-            c.play()
+    fun getSpotifyTracksFor(playlistId: String): List<SpotifyTrack> = _spotifyTrackCache[playlistId].orEmpty()
+
+    // ---- Lyrics & Settings -------------------------------------------------
+
+    private fun loadLyrics(track: Track) {
+        if (track.id.startsWith("sp:")) return
+        viewModelScope.launch {
+            _lyricsLoading.value = true
+            _lyrics.value = app.lyricsEngine.fetchLyrics(track)
+            _lyricsLoading.value = false
         }
     }
 
-    fun clearUpcomingQueue() {
-        val c = controller ?: return
-        val cur = c.currentMediaItemIndex
-        if (cur + 1 < c.mediaItemCount) c.removeMediaItems(cur + 1, c.mediaItemCount)
-        syncQueue(c)
-        showNotice("Cleared upcoming queue")
+    fun setQuality(q: AudioQuality) = app.settings.setQuality(q)
+    fun setAutoPlay(enabled: Boolean) = app.settings.setAutoPlay(enabled)
+    fun setPreferIpv4(enabled: Boolean) = app.settings.setPreferIpv4(enabled)
+    fun setLoudnessBoost(mb: Int) = app.settings.setLoudnessBoostMb(mb)
+    fun setEqEnabled(enabled: Boolean) = app.settings.setEqEnabled(enabled)
+    fun setBassBoost(level: Int) = app.settings.setBassBoostLevel(level)
+    fun setAodEnabled(enabled: Boolean) = app.settings.setAodEnabled(enabled)
+    fun clearStreamCaches() {
+        app.streamEngine.clearCaches()
+        toast("Stream cache cleared")
     }
 
-    fun setSleepTimer(option: SleepTimerOption) {
-        if (option == SleepTimerOption.OFF) {
-            _sleepEndMs.value = null
-            _sleepRemainingText.value = null
-            showNotice("Sleep timer off")
-        } else {
-            _sleepEndMs.value = System.currentTimeMillis() + option.minutes * 60_000L
-            showNotice("Sleep timer: ${option.label}")
+    fun toast(message: String) {
+        _messages.tryEmit(message)
+    }
+
+    // ---- URL Helpers -------------------------------------------------------
+
+    private fun extractSupportedUrl(text: String): String? {
+        val m = Regex("""https?://\S+""").find(text) ?: return null
+        val url = m.value.trimEnd('.', ',', ')')
+        return if (url.contains("youtube.com", true) || url.contains("youtu.be", true) || SpotifyClient.isSpotifyUrl(url)) {
+            url
+        } else null
+    }
+
+    private fun extractYouTubeVideoId(url: String): String? {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase().orEmpty()
+        if (host.contains("youtu.be")) {
+            return uri.path?.trim('/')?.substringBefore('/')?.takeIf { it.length >= 10 }
         }
-    }
-
-    fun setAudioQuality(q: AudioQuality) {
-        settings.setAudioQuality(q)
-        showNotice("Quality: ${q.label}")
-    }
-
-    fun setAutoplay(enabled: Boolean) = settings.setAutoplay(enabled)
-    fun setEqEnabled(enabled: Boolean) = equalizer.setEnabled(enabled)
-    fun setEqPreset(preset: EqPreset) = equalizer.applyPreset(preset)
-    fun setEqBand(index: Int, levelMb: Int) = equalizer.setBandLevel(index, levelMb)
-    fun setBassBoost(strength: Int) = equalizer.setBassBoost(strength)
-    fun setLoudnessBoost(gainMb: Int) = equalizer.setLoudnessGain(gainMb)
-
-    fun showNotice(message: String) { _notice.value = message }
-    fun clearNotice() { _notice.value = null }
-
-    private fun toMediaItem(song: Song): MediaItem {
-        val uri = when {
-            !song.localUri.isNullOrBlank() -> Uri.parse(song.localUri)
-            else -> Uri.parse("${PlaybackService.SCHEME_YTMUSIC}://${song.id}")
+        val path = uri.path.orEmpty()
+        if (path.startsWith("/shorts/")) {
+            return path.removePrefix("/shorts/").substringBefore('/').takeIf { it.length >= 10 }
         }
-        val extras = Bundle().apply {
-            putString("song_id", song.id)
-            putString("source_label", song.sourceLabel)
-            putLong("duration_ms", song.durationMs)
-            putBoolean("is_local", song.isLocal)
-            putString("local_uri", song.localUri)
-        }
-        val metadata = MediaMetadata.Builder()
-            .setTitle(song.title)
-            .setDisplayTitle(song.title)
-            .setArtist(song.artist)
-            .setSubtitle(song.artist)
-            .setAlbumTitle(song.album)
-            .setArtworkUri(song.artworkUrl?.let(Uri::parse))
-            .setExtras(extras)
-            .build()
-        return MediaItem.Builder()
-            .setMediaId(song.id)
-            .setUri(uri)
-            .setMediaMetadata(metadata)
-            .build()
+        return uri.query?.split('&')?.firstOrNull { it.startsWith("v=") }?.removePrefix("v=")
+            ?.takeIf { it.length >= 10 }
     }
 
-    private fun songFromMediaItem(item: MediaItem): Song {
-        songMap[item.mediaId]?.let { return it }
-        val meta = item.mediaMetadata
-        val extras = meta.extras
-        return Song(
-            id = item.mediaId,
-            title = meta.title?.toString().orEmpty().ifBlank { "Unknown Track" },
-            artist = meta.artist?.toString().orEmpty().ifBlank { "Unknown Artist" },
-            album = meta.albumTitle?.toString().orEmpty(),
-            artworkUrl = meta.artworkUri?.toString(),
-            durationMs = extras?.getLong("duration_ms") ?: 0L,
-            localUri = extras?.getString("local_uri"),
-            sourceLabel = extras?.getString("source_label") ?: "YouTube Music",
-            isLocal = extras?.getBoolean("is_local") ?: false,
-        )
-    }
-
-    override fun onCleared() {
-        controller?.release()
-        controller = null
-        super.onCleared()
+    private fun extractYouTubePlaylistId(url: String): String? {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        return uri.query?.split('&')?.firstOrNull { it.startsWith("list=") }?.removePrefix("list=")
+            ?.takeIf { it.isNotBlank() }
     }
 }

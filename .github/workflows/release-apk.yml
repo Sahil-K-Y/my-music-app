@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -25,23 +25,23 @@ jobs:
 
       - run: chmod +x gradlew
 
-      - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Assemble R8 Release APK (arm64-v8a)
+        run: ./gradlew :app:assembleRelease --no-daemon
 
       - name: Prepare Release Asset
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk release-assets/Spotify-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk release-assets/Spotify-arm64-v8a.apk
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v2.4.0 >/dev/null 2>&1; then
-            gh release upload v2.4.0 release-assets/*.apk --clobber
+          if gh release view v3.0.0 >/dev/null 2>&1; then
+            gh release upload v3.0.0 release-assets/*.apk --clobber
           else
-            gh release create v2.4.0 release-assets/*.apk \
+            gh release create v3.0.0 release-assets/*.apk \
               --target main \
-              --title "Spotify v2.4.0" \
-              --notes "Full YouTube Music InnerTube account integration (live ytcfg VISITOR_DATA/dataSyncId/clientVersion extraction, multi-page sync for Likes/Playlists/Albums/Artists/History, personalized FEmusic_home feed, two-way create/delete/rename/add/remove playlists, artist Subscribe/Follow sync, live Like/Unlike, radio queues, authenticated NewPipe streams) plus in-app Spotify Login & Playlist/Likes Importer (plays ad-free via YouTube Music) and Spotify link auto-detect/deep links."
+              --title "Spotify v3.0.0" \
+              --notes "Complete ground-up rebuild (zero BitChord code/fork) with InnerTubeX + QuackJS pure-Kotlin cipher solver, NewPipe v0.26.3 failsafe, client-matched googlevideo headers & range chunking, live YouTube Music session/brand-channel auth, PlaybackTracker history reporting, real Spotify Web Player token & GraphQL library sync (playlists + Liked Songs played ad-free via YouTube Music), multi-source synced lyrics, offline downloads, R8-optimized 90 Hz Compose performance, AOD OLED mode, and authentic AMOLED Spotify UI."
           fi

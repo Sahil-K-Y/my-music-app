@@ -1,14 +1,6 @@
 package com.ankush.spotify.ui.screens
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,490 +8,273 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ankush.spotify.data.YtAccountState
-import com.ankush.spotify.model.BrowseItem
-import com.ankush.spotify.model.BrowseType
-import com.ankush.spotify.model.DetailTarget
-import com.ankush.spotify.model.Playlist
-import com.ankush.spotify.ui.components.AppAvatar
-import com.ankush.spotify.ui.components.SpotifyArtwork
-import com.ankush.spotify.ui.components.pressScale
-import com.ankush.spotify.ui.theme.SpotifyTokens
-
-private data class LibraryTile(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val target: DetailTarget,
-    val category: String,
-    val pinned: Boolean = false,
-    val artworkUrl: String? = null,
-    val isArtist: Boolean = false,
-    val gradient: Brush? = null,
-    val icon: ImageVector? = null,
-)
+import com.ankush.spotify.core.model.BrowseCard
+import com.ankush.spotify.core.model.ItemKind
+import com.ankush.spotify.core.model.LibrarySort
+import com.ankush.spotify.core.spotify.SpotifySessionState
+import com.ankush.spotify.core.ytmusic.YtSessionSnapshot
+import com.ankush.spotify.ui.LibraryUiState
+import com.ankush.spotify.ui.components.ArtworkImage
+import com.ankush.spotify.ui.theme.SpColors
 
 @Composable
 fun LibraryScreen(
-    likedCount: Int,
-    downloadsCount: Int,
-    localCount: Int,
-    historyCount: Int,
-    playlists: List<Playlist>,
-    savedCollections: List<BrowseItem>,
-    ytAccountState: YtAccountState,
-    ytSyncing: Boolean,
-    bottomPadding: Dp,
-    onAvatarClick: () -> Unit,
-    onOpenYtLogin: () -> Unit,
-    onOpenSpotifyLogin: () -> Unit,
-    onSyncYt: () -> Unit,
-    onOpenLinkDialog: () -> Unit,
-    onSearchClick: () -> Unit,
+    state: LibraryUiState,
+    ytState: YtSessionSnapshot,
+    spState: SpotifySessionState,
+    onOpenCard: (BrowseCard) -> Unit,
     onCreatePlaylist: () -> Unit,
-    onOpenTarget: (DetailTarget) -> Unit,
+    onCycleSort: () -> Unit,
+    onSelectFilter: (String) -> Unit,
+    onOpenYtLogin: () -> Unit,
+    onSyncYt: () -> Unit,
+    onOpenSpotifyLogin: () -> Unit,
+    onSyncSpotify: () -> Unit,
+    onOpenSettings: () -> Unit,
+    bottomPadding: Dp,
 ) {
-    val haptics = LocalHapticFeedback.current
-    var activeFilter by remember { mutableStateOf("All") }
-    var sortAlpha by remember { mutableStateOf(false) }
-    var gridMode by remember { mutableStateOf(false) }
+    val filters = listOf("All", "Playlists", "Spotify", "Artists", "Albums")
 
-    val entries = remember(likedCount, downloadsCount, localCount, historyCount, playlists, savedCollections, activeFilter, sortAlpha) {
-        val list = mutableListOf<LibraryTile>()
-        list += LibraryTile(
-            id = "liked",
-            title = "Liked Songs",
-            subtitle = "Playlist • $likedCount songs",
-            target = DetailTarget.LikedSongs,
-            category = "Playlists",
-            pinned = true,
-            gradient = SpotifyTokens.LikedGradient,
-            icon = Icons.Rounded.Favorite,
+    val allItems = buildList {
+        add(
+            BrowseCard("liked", "Liked Songs", "Playlist • ${state.likedTracks.size} songs", null, ItemKind.LIKED_SONGS),
         )
-        list += LibraryTile(
-            id = "downloads",
-            title = "Downloads",
-            subtitle = "Offline • $downloadsCount songs",
-            target = DetailTarget.Downloads,
-            category = "Downloaded",
-            gradient = SpotifyTokens.DownloadsGradient,
-            icon = Icons.Rounded.DownloadDone,
-        )
-        list += LibraryTile(
-            id = "local",
-            title = "Local Files",
-            subtitle = "Phone audio • $localCount songs",
-            target = DetailTarget.LocalFiles,
-            category = "Downloaded",
-            gradient = SpotifyTokens.LocalGradient,
-            icon = Icons.Rounded.Folder,
-        )
-        if (historyCount > 0) {
-            list += LibraryTile(
-                id = "history",
-                title = "Recently Played",
-                subtitle = "History • $historyCount songs",
-                target = DetailTarget.History,
-                category = "Playlists",
-                gradient = SpotifyTokens.HistoryGradient,
-                icon = Icons.Rounded.History,
+        if (state.downloads.isNotEmpty()) {
+            add(
+                BrowseCard("downloads", "Downloads", "Offline • ${state.downloads.size} songs", null, ItemKind.DOWNLOADS),
             )
         }
-        playlists.forEach { pl ->
-            list += LibraryTile(
-                id = "pl_${pl.id}",
-                title = pl.name,
-                subtitle = "Playlist • ${pl.songCount} songs",
-                target = DetailTarget.UserPlaylist(pl.id, pl.name),
-                category = "Playlists",
-                artworkUrl = pl.artworkUrl,
+        add(
+            BrowseCard("history", "Recently Played", "Listening history", null, ItemKind.HISTORY),
+        )
+        addAll(state.localPlaylists)
+        addAll(state.savedCards)
+        state.spotifyPlaylists.forEach { sp ->
+            add(
+                BrowseCard(
+                    id = sp.id,
+                    title = sp.name,
+                    subtitle = if (sp.isLikedCollection) "Spotify • Liked Songs" else "Spotify • ${sp.owner ?: "Playlist"}",
+                    artworkUrl = sp.imageUrl,
+                    kind = if (sp.isLikedCollection) ItemKind.SPOTIFY_LIKED else ItemKind.SPOTIFY_PLAYLIST,
+                    owner = sp.owner,
+                ),
             )
         }
-        savedCollections.forEach { col ->
-            list += LibraryTile(
-                id = "col_${col.id}",
-                title = col.title,
-                subtitle = col.subtitle,
-                target = DetailTarget.RemoteCollection(col),
-                category = when (col.type) {
-                    BrowseType.ARTIST -> "Artists"
-                    BrowseType.ALBUM -> "Albums"
-                    BrowseType.PLAYLIST -> "Playlists"
-                },
-                artworkUrl = col.artworkUrl,
-                isArtist = col.type == BrowseType.ARTIST,
-            )
-        }
+    }
 
-        val filtered = if (activeFilter == "All") list else list.filter { it.category == activeFilter }
-        val pinned = filtered.filter { it.pinned }
-        val rest = filtered.filterNot { it.pinned }
-        pinned + if (sortAlpha) rest.sortedBy { it.title.lowercase() } else rest
+    val filtered = when (state.selectedFilter) {
+        "Playlists" -> allItems.filter { it.kind == ItemKind.LOCAL_PLAYLIST || it.kind == ItemKind.PLAYLIST || it.kind == ItemKind.LIKED_SONGS || it.kind == ItemKind.DOWNLOADS }
+        "Spotify" -> allItems.filter { it.kind == ItemKind.SPOTIFY_PLAYLIST || it.kind == ItemKind.SPOTIFY_LIKED }
+        "Artists" -> allItems.filter { it.kind == ItemKind.ARTIST }
+        "Albums" -> allItems.filter { it.kind == ItemKind.ALBUM }
+        else -> allItems
+    }
+
+    val sorted = when (state.sort) {
+        LibrarySort.ALPHABETICAL -> filtered.sortedBy { it.title.lowercase() }
+        LibrarySort.CREATOR -> filtered.sortedBy { (it.owner ?: it.subtitle).lowercase() }
+        LibrarySort.RECENTS -> filtered
     }
 
     Column(
-        Modifier
+        modifier = Modifier
             .fillMaxSize()
-            .background(SpotifyTokens.Bg)
-            .windowInsetsPadding(WindowInsets.statusBars),
+            .background(SpColors.Black)
+            .statusBarsPadding(),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(start = SpotifyTokens.Gutter, end = 4.dp, top = 10.dp, bottom = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppAvatar(size = 33.dp, onClick = onAvatarClick)
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (ytState.isSignedIn) SpColors.Green else SpColors.CardActive)
+                    .clickable(onClick = onOpenSettings),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!ytState.avatarUrl.isNullOrBlank()) {
+                    ArtworkImage(ytState.avatarUrl, Modifier.size(34.dp), isCircle = true)
+                } else {
+                    Icon(Icons.Rounded.Person, null, tint = if (ytState.isSignedIn) Color.Black else SpColors.White, modifier = Modifier.size(20.dp))
+                }
+            }
             Spacer(Modifier.width(12.dp))
-            Text("Your Library", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-            IconButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onOpenLinkDialog()
-                },
-                modifier = Modifier.pressScale(0.9f),
-            ) {
-                Icon(Icons.Rounded.Link, "Import YouTube Music link", tint = Color.White, modifier = Modifier.size(22.dp))
+            Text("Your Library", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onCreatePlaylist) {
+                Icon(Icons.Rounded.Add, "Create playlist", tint = SpColors.White, modifier = Modifier.size(28.dp))
             }
-            IconButton(onClick = onSearchClick, modifier = Modifier.pressScale(0.9f)) {
-                Icon(Icons.Outlined.Search, "Search", tint = Color.White)
-            }
-            IconButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onCreatePlaylist()
-                },
-                modifier = Modifier.pressScale(0.9f),
-            ) {
-                Icon(Icons.Outlined.Add, "Create", tint = Color.White, modifier = Modifier.size(28.dp))
-            }
+        }
+
+        // Compact dual account cards: YouTube Music + Spotify
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AccountStripCard(
+                title = if (ytState.isSignedIn) (ytState.activeChannelName ?: ytState.displayName.ifBlank { "YT Music" }) else "YouTube Music",
+                subtitle = if (ytState.isSignedIn) "${ytState.likedCount} likes • ${ytState.playlistCount} lists" else "Tap to sign in",
+                connected = ytState.isSignedIn,
+                busy = state.syncing,
+                accent = Color(0xFFFF3D3D),
+                modifier = Modifier.weight(1f),
+                onClick = { if (ytState.isSignedIn) onSyncYt() else onOpenYtLogin() },
+            )
+            AccountStripCard(
+                title = if (spState.isConnected) "Spotify Synced" else "Spotify Login",
+                subtitle = if (spState.isConnected) "${spState.playlistCount} playlists + Likes" else "Browse & play ad-free",
+                connected = spState.isConnected,
+                busy = state.spotifyLoading,
+                accent = SpColors.Green,
+                modifier = Modifier.weight(1f),
+                onClick = { if (spState.isConnected) onSyncSpotify() else onOpenSpotifyLogin() },
+            )
         }
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = SpotifyTokens.Gutter),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (activeFilter != "All") {
-                item(key = "clear_chip") {
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(SpotifyTokens.Card)
-                            .pressScale(0.90f)
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                activeFilter = "All"
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Close, "Reset filter", tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-            items(listOf("All", "Playlists", "Artists", "Albums", "Downloaded")) { chip ->
-                val selected = activeFilter == chip
-                val bg by animateColorAsState(if (selected) SpotifyTokens.Green else SpotifyTokens.Card, tween(180), label = "libBg")
-                val fg by animateColorAsState(if (selected) Color.Black else Color.White, tween(180), label = "libFg")
+            items(filters) { f ->
+                val active = state.selectedFilter == f
                 Box(
-                    Modifier
-                        .clip(SpotifyTokens.PillShape)
-                        .background(bg)
-                        .pressScale(0.93f)
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            activeFilter = chip
-                        }
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (active) SpColors.Green else SpColors.Card)
+                        .clickable { onSelectFilter(f) }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
-                    Text(chip, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(f, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = if (active) Color.Black else SpColors.White)
                 }
             }
         }
 
-        // Connected Accounts strip (YouTube Music + Spotify Login & Import)
         Row(
-            Modifier
+            modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = SpotifyTokens.Gutter, end = SpotifyTokens.Gutter, top = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(
-                Modifier
-                    .weight(1.35f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (ytAccountState.isSignedIn) Color(0xFF0E1D13) else Color(0xFF161616))
-                    .border(
-                        0.6.dp,
-                        if (ytAccountState.lastError != null) SpotifyTokens.Error.copy(alpha = 0.7f)
-                        else if (ytAccountState.isSignedIn) SpotifyTokens.Green.copy(alpha = 0.45f)
-                        else Color.White.copy(alpha = 0.08f),
-                        RoundedCornerShape(8.dp),
-                    )
-                    .pressScale(0.97f)
-                    .clickable {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (ytAccountState.isSignedIn && ytAccountState.lastError == null) {
-                            if (!ytSyncing) onSyncYt()
-                        } else {
-                            onOpenYtLogin()
-                        }
-                    }
-                    .padding(horizontal = 11.dp, vertical = 9.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (ytAccountState.isSignedIn) "YT Music" else "YT Music Login",
-                        color = Color.White,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        when {
-                            ytAccountState.lastError != null -> "Fix"
-                            ytAccountState.isSignedIn -> if (ytSyncing) "…" else "Sync"
-                            else -> "Sign in"
-                        },
-                        color = if (ytAccountState.lastError != null) SpotifyTokens.Error else SpotifyTokens.Green,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                Text(
-                    when {
-                        ytAccountState.lastError != null -> "Session expired"
-                        ytSyncing -> "Syncing library…"
-                        ytAccountState.isSignedIn ->
-                            "${ytAccountState.syncedLikedCount} likes • ${ytAccountState.syncedPlaylistCount} pl • ${ytAccountState.syncedAlbumCount} alb"
-                        else -> "Sync likes, playlists & feed"
-                    },
-                    color = if (ytAccountState.lastError != null) SpotifyTokens.Error else SpotifyTokens.TextSecondary,
-                    fontSize = 10.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF161616))
-                    .border(0.6.dp, SpotifyTokens.Green.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
-                    .pressScale(0.97f)
-                    .clickable {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenSpotifyLogin()
-                    }
-                    .padding(horizontal = 11.dp, vertical = 9.dp),
-            ) {
-                Text("Spotify", color = SpotifyTokens.Green, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text("Login & Import", color = SpotifyTokens.TextSecondary, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-
-        Row(
-            Modifier.fillMaxWidth().padding(start = SpotifyTokens.Gutter, end = 6.dp, top = 8.dp, bottom = 2.dp),
+                .clickable(onClick = onCycleSort)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                Modifier.clip(RoundedCornerShape(4.dp)).clickable {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    sortAlpha = !sortAlpha
-                }.padding(vertical = 6.dp, horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Outlined.SwapVert, "Sort", tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (sortAlpha) "Alphabetical" else "Recents", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.weight(1f))
-            IconButton(
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    gridMode = !gridMode
-                },
-                modifier = Modifier.pressScale(0.9f),
-            ) {
-                Icon(
-                    if (gridMode) Icons.AutoMirrored.Rounded.FormatListBulleted else Icons.Outlined.GridView,
-                    "Toggle layout",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            Icon(Icons.Rounded.SwapVert, null, tint = SpColors.TextSecondary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(state.sort.label, color = SpColors.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
         }
 
-        AnimatedContent(
-            targetState = gridMode,
-            transitionSpec = {
-                (fadeIn(tween(200)) + scaleIn(tween(220), initialScale = 0.97f)) togetherWith fadeOut(tween(130))
-            },
-            label = "libLayout",
+        LazyColumn(
             modifier = Modifier.fillMaxSize(),
-        ) { isGrid ->
-            LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding + 24.dp),
-            ) {
-                if (isGrid) {
-                    items(entries.chunked(2), key = { "g_${it.first().id}" }) { pair ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = SpotifyTokens.Gutter, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            pair.forEach { entry ->
-                                Column(Modifier.weight(1f).pressScale(0.95f).clickable { onOpenTarget(entry.target) }) {
-                                    LibraryTileArt(entry, Modifier.fillMaxWidth().aspectRatio(1f))
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(entry.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(entry.subtitle, color = SpotifyTokens.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
+            contentPadding = PaddingValues(bottom = bottomPadding + 24.dp),
+        ) {
+            if (sorted.isEmpty()) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(Icons.Rounded.LibraryMusic, null, tint = SpColors.TextMuted, modifier = Modifier.size(48.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text("Nothing here yet", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (state.selectedFilter == "Spotify") "Connect Spotify above to see all your playlists & Liked Songs."
+                            else "Sign in to YouTube Music or create a playlist.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     }
-                } else {
-                    items(entries, key = { it.id }) { entry ->
-                        Row(
+                }
+            }
+            items(sorted) { card ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenCard(card) }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    when (card.kind) {
+                        ItemKind.LIKED_SONGS -> Box(
                             Modifier
-                                .fillMaxWidth()
-                                .pressScale(0.985f)
-                                .clickable { onOpenTarget(entry.target) }
-                                .padding(horizontal = SpotifyTokens.Gutter, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            LibraryTileArt(entry, Modifier.size(64.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (entry.pinned) {
-                                        Icon(Icons.Rounded.PushPin, "Pinned", tint = SpotifyTokens.Green, modifier = Modifier.size(14.dp).padding(end = 3.dp))
-                                    }
-                                    Text(entry.subtitle, color = SpotifyTokens.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Brush.linearGradient(listOf(Color(0xFF450AF5), Color(0xFFC4EFD9)))),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.Favorite, null, tint = Color.White, modifier = Modifier.size(26.dp)) }
+
+                        ItemKind.DOWNLOADS -> Box(
+                            Modifier
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFF0A4D2E)),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.DownloadDone, null, tint = SpColors.Green, modifier = Modifier.size(26.dp)) }
+
+                        ItemKind.HISTORY -> Box(
+                            Modifier
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(SpColors.CardActive),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.History, null, tint = SpColors.White, modifier = Modifier.size(26.dp)) }
+
+                        else -> ArtworkImage(
+                            card.artworkUrl,
+                            Modifier.size(58.dp),
+                            cornerRadius = if (card.kind == ItemKind.ARTIST) 29.dp else 4.dp,
+                            isCircle = card.kind == ItemKind.ARTIST,
+                        )
                     }
-                    item {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .pressScale(0.985f)
-                                .clickable(onClick = onOpenLinkDialog)
-                                .padding(horizontal = SpotifyTokens.Gutter, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF0E1D13))
-                                    .border(0.8.dp, SpotifyTokens.Green.copy(alpha = 0.45f), RoundedCornerShape(4.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.Link, null, tint = SpotifyTokens.Green, modifier = Modifier.size(26.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(card.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(2.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (card.kind == ItemKind.SPOTIFY_PLAYLIST || card.kind == ItemKind.SPOTIFY_LIKED) {
+                                Box(Modifier.size(7.dp).background(SpColors.Green, CircleShape))
+                                Spacer(Modifier.width(6.dp))
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text("Import from YouTube Music", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Paste a playlist or song URL", color = SpotifyTokens.TextSecondary, fontSize = 12.5.sp)
-                            }
-                        }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .pressScale(0.985f)
-                                .clickable(onClick = onSearchClick)
-                                .padding(horizontal = SpotifyTokens.Gutter, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(64.dp)
-                                    .clip(CircleShape)
-                                    .background(SpotifyTokens.Card)
-                                    .border(0.5.dp, Color.White.copy(alpha = 0.07f), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.Add, null, tint = SpotifyTokens.TextSecondary, modifier = Modifier.size(28.dp))
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Text("Add artists", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .pressScale(0.985f)
-                                .clickable(onClick = onCreatePlaylist)
-                                .padding(horizontal = SpotifyTokens.Gutter, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(SpotifyTokens.Card)
-                                    .border(0.5.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(4.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.Add, null, tint = SpotifyTokens.TextSecondary, modifier = Modifier.size(28.dp))
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Text("Create playlist", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(card.subtitle, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -509,13 +284,33 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun LibraryTileArt(entry: LibraryTile, modifier: Modifier) {
-    val shape = if (entry.isArtist) CircleShape else RoundedCornerShape(4.dp)
-    if (entry.gradient != null && entry.icon != null) {
-        Box(modifier.clip(shape).background(entry.gradient), contentAlignment = Alignment.Center) {
-            Icon(entry.icon, null, tint = Color.White, modifier = Modifier.size(28.dp))
+private fun AccountStripCard(
+    title: String,
+    subtitle: String,
+    connected: Boolean,
+    busy: Boolean,
+    accent: Color,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(SpColors.Elevated)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).background(if (connected) accent else SpColors.TextMuted, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = SpColors.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = SpColors.TextSecondary, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-    } else {
-        SpotifyArtwork(entry.artworkUrl, cornerRadius = if (entry.isArtist) 999.dp else 4.dp, modifier = modifier)
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 1.8.dp, color = accent)
+        } else if (connected) {
+            Icon(Icons.Rounded.Sync, null, tint = SpColors.TextSecondary, modifier = Modifier.size(16.dp))
+        }
     }
 }

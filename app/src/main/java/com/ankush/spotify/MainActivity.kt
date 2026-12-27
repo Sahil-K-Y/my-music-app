@@ -5,31 +5,28 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -39,645 +36,434 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.ankush.spotify.data.YouTubeMusicEngine
-import com.ankush.spotify.model.AudioQuality
-import com.ankush.spotify.model.BrowseType
-import com.ankush.spotify.model.DetailTarget
-import com.ankush.spotify.model.RootTab
-import com.ankush.spotify.model.Song
+import com.ankush.spotify.core.model.ItemKind
+import com.ankush.spotify.core.model.Track
+import com.ankush.spotify.ui.AppTab
+import com.ankush.spotify.ui.DetailRoute
 import com.ankush.spotify.ui.MainViewModel
-import com.ankush.spotify.ui.components.AddToPlaylistSheet
-import com.ankush.spotify.ui.components.CreatePlaylistDialog
-import com.ankush.spotify.ui.components.CreateSheet
-import com.ankush.spotify.ui.components.EqualizerSheet
-import com.ankush.spotify.ui.components.ProfileDrawer
-import com.ankush.spotify.ui.components.SleepTimerSheet
-import com.ankush.spotify.ui.components.SongMenuSheet
-import com.ankush.spotify.ui.components.SpeedSheet
-import com.ankush.spotify.ui.components.SpotifyBottomNavBar
-import com.ankush.spotify.ui.components.SpotifyMiniPlayer
-import com.ankush.spotify.ui.components.YouTubeLinkDialog
-import com.ankush.spotify.ui.screens.ArtistScreen
-import com.ankush.spotify.ui.screens.DetailScreen
+import com.ankush.spotify.ui.components.ChannelPickerDialog
+import com.ankush.spotify.ui.components.MiniPlayer
+import com.ankush.spotify.ui.components.PlaylistPickerSheet
+import com.ankush.spotify.ui.components.SongActionsSheet
+import com.ankush.spotify.ui.components.SpotifyBottomNav
+import com.ankush.spotify.ui.components.TextInputDialog
+import com.ankush.spotify.ui.screens.ArtistDetailScreen
 import com.ankush.spotify.ui.screens.HomeScreen
 import com.ankush.spotify.ui.screens.LibraryScreen
 import com.ankush.spotify.ui.screens.NowPlayingScreen
+import com.ankush.spotify.ui.screens.PlaylistDetailScreen
 import com.ankush.spotify.ui.screens.SearchScreen
 import com.ankush.spotify.ui.screens.SettingsScreen
+import com.ankush.spotify.ui.screens.SpotifyLoginScreen
+import com.ankush.spotify.ui.screens.YtMusicLoginScreen
+import com.ankush.spotify.ui.theme.SpColors
 import com.ankush.spotify.ui.theme.SpotifyTheme
-import com.ankush.spotify.ui.theme.SpotifyTokens
-import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
-    private val incomingLink = MutableStateFlow<String?>(null)
+
+    private val vm: MainViewModel by viewModels()
+
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        captureLinkIntent(intent)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+        )
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        handleIncomingIntent(intent)
+
         setContent {
             SpotifyTheme {
-                SpotifyRootApp(
-                    incomingLinkFlow = incomingLink,
-                    onConsumeIncomingLink = { incomingLink.value = null },
-                )
+                SpotifyRootApp(vm)
             }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        captureLinkIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun captureLinkIntent(intent: Intent?) {
+    private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        val raw = when (intent.action) {
+        val link = when (intent.action) {
             Intent.ACTION_VIEW -> intent.dataString
-            Intent.ACTION_SEND -> if (intent.type?.startsWith("text/") == true) {
-                intent.getStringExtra(Intent.EXTRA_TEXT)
-            } else null
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
             else -> null
-        }
-        if (
-            !raw.isNullOrBlank() &&
-            (YouTubeMusicEngine.isYouTubeUrl(raw) || com.ankush.spotify.data.SpotifyImportClient.isSpotifyUrl(raw))
-        ) {
-            incomingLink.value = raw
-        }
+        } ?: return
+        vm.openExternalUrl(link)
     }
 }
 
 @Composable
-private fun SpotifyRootApp(
-    incomingLinkFlow: MutableStateFlow<String?>,
-    onConsumeIncomingLink: () -> Unit,
-    vm: MainViewModel = viewModel(),
-) {
+private fun SpotifyRootApp(vm: MainViewModel) {
     val context = LocalContext.current
-    val pendingLink by incomingLinkFlow.collectAsState()
-
-    val selectedTab by vm.selectedTab.collectAsState()
-    val detailStack by vm.detailStack.collectAsState()
-    val detailSongs by vm.detailSongs.collectAsState()
-    val artistPage by vm.artistPage.collectAsState()
-    val detailLoading by vm.detailLoading.collectAsState()
-    val showPlayer by vm.showPlayer.collectAsState()
-
-    val homeChip by vm.homeChip.collectAsState()
-    val homeShelves by vm.homeShelves.collectAsState()
-    val homeLoading by vm.homeLoading.collectAsState()
-    val homeError by vm.homeError.collectAsState()
-
-    val searchQuery by vm.searchQuery.collectAsState()
-    val searchFilter by vm.searchFilter.collectAsState()
-    val searchResults by vm.searchResults.collectAsState()
-    val searchSuggestions by vm.searchSuggestions.collectAsState()
-    val recentSearches by vm.recentSearches.collectAsState()
-    val searchLoading by vm.searchLoading.collectAsState()
-
-    val likedSongs by vm.likedSongs.collectAsState()
+    val tab by vm.tab.collectAsState()
+    val backStack by vm.backStack.collectAsState()
+    val home by vm.home.collectAsState()
+    val search by vm.search.collectAsState()
+    val library by vm.library.collectAsState()
+    val player by vm.playerState.collectAsState()
+    val settings by vm.settingsState.collectAsState()
+    val ytState by vm.ytState.collectAsState()
+    val spState by vm.spotifyState.collectAsState()
     val likedIds by vm.likedIds.collectAsState()
-    val playlists by vm.playlists.collectAsState()
-    val downloadedSongs by vm.downloadedSongs.collectAsState()
-    val downloadedIds by vm.downloads.downloadedIds.collectAsState()
-    val activeDownloads by vm.downloads.active.collectAsState()
-    val localSongs by vm.localSongs.collectAsState()
-    val history by vm.history.collectAsState()
-    val savedCollections by vm.savedCollections.collectAsState()
-
-    val currentSong by vm.currentSong.collectAsState()
-    val currentArtistCard by vm.currentArtistCard.collectAsState()
-    val isPlaying by vm.isPlaying.collectAsState()
-    val isBuffering by vm.isBuffering.collectAsState()
-    val positionMs by vm.positionMs.collectAsState()
-    val durationMs by vm.durationMs.collectAsState()
-    val queue by vm.queue.collectAsState()
-    val queueIndex by vm.queueIndex.collectAsState()
-    val shuffleEnabled by vm.shuffleEnabled.collectAsState()
-    val repeatMode by vm.repeatMode.collectAsState()
-
+    val activeDownloads by vm.activeDownloads.collectAsState()
+    val playlistDetail by vm.playlistDetail.collectAsState()
+    val artistDetail by vm.artistDetail.collectAsState()
+    val detailLoading by vm.detailLoading.collectAsState()
+    val detailError by vm.detailError.collectAsState()
     val lyrics by vm.lyrics.collectAsState()
     val lyricsLoading by vm.lyricsLoading.collectAsState()
-    val sleepRemaining by vm.sleepRemainingText.collectAsState()
-    val notice by vm.notice.collectAsState()
+    val channels by vm.channels.collectAsState()
 
-    val quality by vm.settings.audioQuality.collectAsState()
-    val autoplay by vm.settings.autoplay.collectAsState()
-    val speed by vm.settings.playbackSpeed.collectAsState()
-    val eqEnabled by vm.equalizer.enabled.collectAsState()
-    val eqPreset by vm.equalizer.preset.collectAsState()
-    val eqBands by vm.equalizer.bands.collectAsState()
-    val bassBoost by vm.equalizer.bassBoostStrength.collectAsState()
-    val loudnessGain by vm.equalizer.loudnessGain.collectAsState()
-    val ytAccountState by vm.ytAccountState.collectAsState()
-    val ytSyncing by vm.ytSyncing.collectAsState()
+    val downloadedIds = remember(library.downloads) { library.downloads.map { it.id }.toSet() }
+    val snackbarHost = remember { SnackbarHostState() }
 
-    var showDrawer by remember { mutableStateOf(false) }
+    var showNowPlaying by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var showYtLogin by remember { mutableStateOf(false) }
     var showSpotifyLogin by remember { mutableStateOf(false) }
-    var showCreateSheet by remember { mutableStateOf(false) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
-    var showLinkDialog by remember { mutableStateOf(false) }
-    var showEqualizer by remember { mutableStateOf(false) }
-    var showSpeed by remember { mutableStateOf(false) }
-    var showSleepTimer by remember { mutableStateOf(false) }
-    var menuSong by remember { mutableStateOf<Song?>(null) }
-    var playlistTargetSong by remember { mutableStateOf<Song?>(null) }
-
-    val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
-
-    val audioPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) vm.scanLocalFiles() else vm.showNotice("Storage permission needed for local files")
-    }
-    val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+    var createSeedTrack by remember { mutableStateOf<Track?>(null) }
+    var showRenameLocalId by remember { mutableStateOf<Long?>(null) }
+    var showPasteSpDc by remember { mutableStateOf(false) }
+    var showChannelPicker by remember { mutableStateOf(false) }
+    var menuTrack by remember { mutableStateOf<Track?>(null) }
+    var pickerTrack by remember { mutableStateOf<Track?>(null) }
 
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+        vm.messages.collect { msg -> snackbarHost.showSnackbar(msg) }
+    }
+
+    BackHandler(enabled = showNowPlaying || showSettings || showYtLogin || showSpotifyLogin || backStack.isNotEmpty()) {
+        when {
+            showYtLogin -> showYtLogin = false
+            showSpotifyLogin -> showSpotifyLogin = false
+            showNowPlaying -> showNowPlaying = false
+            showSettings -> showSettings = false
+            else -> vm.popRoute()
         }
-        if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
-            vm.scanLocalFiles()
+    }
+
+    val shareTrack: (Track) -> Unit = { t ->
+        val url = if (t.id.startsWith("sp:")) "https://open.spotify.com/track/${t.id.removePrefix("sp:")}"
+        else "https://music.youtube.com/watch?v=${t.id}"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "${t.title} - ${t.artist}\n$url")
         }
+        context.startActivity(Intent.createChooser(intent, "Share song"))
     }
 
-    LaunchedEffect(pendingLink) {
-        val raw = pendingLink ?: return@LaunchedEffect
-        onConsumeIncomingLink()
-        vm.openYouTubeLink(raw, importPlaylist = false)
-    }
+    val bottomContentPad = if (player.currentTrack != null) 142.dp else 74.dp
 
-    LaunchedEffect(notice) {
-        val msg = notice ?: return@LaunchedEffect
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-        vm.clearNotice()
-    }
-
-    val openLocalFiles: () -> Unit = {
-        if (ContextCompat.checkSelfPermission(context, audioPermission) != PackageManager.PERMISSION_GRANTED) {
-            audioPermLauncher.launch(audioPermission)
-        }
-        vm.openDetail(DetailTarget.LocalFiles)
-    }
-
-    val activeDetail = detailStack.lastOrNull()
-    BackHandler(enabled = !showPlayer && !showDrawer && !showYtLogin && !showSpotifyLogin && (activeDetail != null || selectedTab != RootTab.HOME)) {
-        if (!vm.popDetail()) vm.selectTab(RootTab.HOME)
-    }
-
-    val bottomPadding = if (currentSong != null) 146.dp else 82.dp
-
-    Box(Modifier.fillMaxSize().background(SpotifyTokens.Bg)) {
-        // Base tab content with smooth crossfade
+    Box(Modifier.fillMaxSize().background(SpColors.Black)) {
+        val topRoute = backStack.lastOrNull()
         AnimatedContent(
-            targetState = selectedTab,
-            transitionSpec = {
-                (fadeIn(tween(180, easing = FastOutSlowInEasing))) togetherWith
-                    (fadeOut(tween(120, easing = FastOutSlowInEasing)))
-            },
-            label = "rootTab",
-        ) { tab ->
-            when (tab) {
-                RootTab.HOME -> HomeScreen(
-                    selectedChip = homeChip,
-                    shelves = homeShelves,
-                    history = history,
-                    isLoading = homeLoading,
-                    error = homeError,
-                    currentSong = currentSong,
-                    isPlaying = isPlaying,
-                    bottomPadding = bottomPadding,
-                    onChipSelect = { vm.loadHome(it, force = false) },
-                    onRefresh = { vm.loadHome(homeChip, force = true) },
-                    onAvatarClick = { showDrawer = true },
-                    onSongClick = vm::playQueue,
-                    onCollectionClick = { vm.openDetail(DetailTarget.RemoteCollection(it)) },
-                    onSongMenu = { menuSong = it },
-                )
-                RootTab.SEARCH -> SearchScreen(
-                    query = searchQuery,
-                    filter = searchFilter,
-                    results = searchResults,
-                    suggestions = searchSuggestions,
-                    recentSearches = recentSearches,
-                    isLoading = searchLoading,
-                    currentSong = currentSong,
-                    isPlaying = isPlaying,
-                    downloadedIds = downloadedIds,
-                    bottomPadding = bottomPadding,
-                    onQueryChange = vm::onSearchQueryChange,
-                    onSubmit = vm::submitSearch,
-                    onFilterChange = vm::setSearchFilter,
-                    onRemoveRecent = vm::removeRecentSearch,
-                    onClearRecent = vm::clearRecentSearches,
-                    onSongClick = { vm.playSingleAndRadio(it, "Search") },
-                    onSongMenu = { menuSong = it },
-                    onCollectionClick = { vm.openDetail(DetailTarget.RemoteCollection(it)) },
-                    onAvatarClick = { showDrawer = true },
-                    onOpenLinkDialog = { showLinkDialog = true },
-                    onOpenYouTubeLink = vm::openYouTubeLink,
-                )
-                RootTab.LIBRARY -> LibraryScreen(
-                    likedCount = likedSongs.size,
-                    downloadsCount = downloadedSongs.size,
-                    localCount = localSongs.size,
-                    historyCount = history.size,
-                    playlists = playlists,
-                    savedCollections = savedCollections,
-                    ytAccountState = ytAccountState,
-                    ytSyncing = ytSyncing,
-                    bottomPadding = bottomPadding,
-                    onAvatarClick = { showDrawer = true },
-                    onOpenYtLogin = { showYtLogin = true },
-                    onOpenSpotifyLogin = { showSpotifyLogin = true },
-                    onSyncYt = { vm.syncYouTubeAccount(showSuccessToast = true) },
-                    onOpenLinkDialog = { showLinkDialog = true },
-                    onSearchClick = { vm.selectTab(RootTab.SEARCH) },
-                    onCreatePlaylist = { showCreatePlaylist = true },
-                    onOpenTarget = { target ->
-                        if (target == DetailTarget.LocalFiles) openLocalFiles() else vm.openDetail(target)
-                    },
-                )
-                RootTab.SETTINGS -> SettingsScreen(
-                    quality = quality,
-                    autoplay = autoplay,
-                    speed = speed,
-                    offlineSizeLabel = vm.offlineStorageMb(),
-                    cacheSizeLabel = vm.streamCacheMb(),
-                    sleepRemaining = sleepRemaining,
-                    ytAccountState = ytAccountState,
-                    ytSyncing = ytSyncing,
-                    bottomPadding = bottomPadding,
-                    onBack = { vm.selectTab(RootTab.HOME) },
-                    onOpenYtLogin = { showYtLogin = true },
-                    onOpenSpotifyLogin = { showSpotifyLogin = true },
-                    onSyncYt = { vm.syncYouTubeAccount(showSuccessToast = true) },
-                    onSignOutYt = vm::signOutYouTube,
-                    onOpenLinkDialog = { showLinkDialog = true },
-                    onCycleQuality = {
-                        val entries = AudioQuality.entries
-                        vm.setAudioQuality(entries[(quality.ordinal + 1) % entries.size])
-                    },
-                    onToggleAutoplay = vm::setAutoplay,
-                    onOpenSpeed = { showSpeed = true },
-                    onOpenEqualizer = { showEqualizer = true },
-                    onOpenSleepTimer = { showSleepTimer = true },
-                    onScanLocal = {
-                        if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
-                            vm.scanLocalFiles()
-                        } else {
-                            audioPermLauncher.launch(audioPermission)
-                        }
-                    },
-                    onClearCache = vm::clearStreamCache,
-                    onClearDownloads = vm::clearAllDownloads,
-                    onClearHistory = vm::clearHistory,
-                    onExportBackup = {
-                        val json = vm.exportLibraryBackup()
-                        context.startActivity(
-                            Intent.createChooser(
-                                Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "Spotify Library Backup")
-                                    putExtra(Intent.EXTRA_TEXT, json)
-                                },
-                                "Export library backup",
-                            ),
-                        )
-                    },
-                )
-            }
-        }
-
-        // Opaque horizontal slide-over Detail / Artist pages on top of tabs
-        AnimatedContent(
-            targetState = activeDetail,
-            transitionSpec = {
-                if (targetState != null && initialState == null) {
-                    slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } togetherWith
-                        fadeOut(tween(120))
-                } else if (targetState == null && initialState != null) {
-                    fadeIn(tween(120)) togetherWith
-                        slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it }
-                } else if (targetState != null && initialState != null) {
-                    slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 2 } togetherWith
-                        slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 4 }
-                } else {
-                    fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+            targetState = topRoute ?: tab,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "mainNav",
+        ) { target ->
+            when (target) {
+                is DetailRoute.Artist -> {
+                    val artist = artistDetail ?: return@AnimatedContent
+                    ArtistDetailScreen(
+                        artist = artist,
+                        loading = detailLoading,
+                        currentTrackId = player.currentTrack?.id,
+                        likedIds = likedIds,
+                        downloadedIds = downloadedIds,
+                        downloadingIds = activeDownloads,
+                        onBack = { vm.popRoute() },
+                        onToggleFollow = { vm.toggleArtistFollow(artist) },
+                        onPlayTrack = { t, ctx -> vm.playTrack(t, ctx) },
+                        onOpenCard = { vm.openCard(it) },
+                        onTrackMore = { menuTrack = it },
+                        bottomPadding = bottomContentPad,
+                    )
                 }
-            },
-            label = "detailSlide",
-        ) { detail ->
-            if (detail is DetailTarget.RemoteCollection && detail.item.type == BrowseType.ARTIST) {
-                val isFollowing = savedCollections.any { it.id == detail.item.id }
-                ArtistScreen(
-                    data = artistPage,
-                    fallbackTitle = detail.item.title,
-                    fallbackArt = detail.item.artworkUrl,
-                    isLoading = detailLoading,
-                    isFollowing = isFollowing,
-                    currentSong = currentSong,
-                    isPlaying = isPlaying,
-                    downloadedIds = downloadedIds,
-                    bottomPadding = bottomPadding,
-                    onBack = { vm.popDetail() },
-                    onToggleFollow = { vm.toggleSaveCollection(detail.item) },
-                    onPlayTop = vm::playQueue,
-                    onSongMenu = { menuSong = it },
-                    onOpenAlbum = { album -> vm.openDetail(DetailTarget.RemoteCollection(album)) },
-                )
-            } else if (detail != null) {
-                val isSaved = if (detail is DetailTarget.RemoteCollection) {
-                    savedCollections.any { it.id == detail.item.id }
-                } else false
-                DetailScreen(
-                    target = detail,
-                    songs = detailSongs,
-                    isLoading = detailLoading,
-                    isSaved = isSaved,
-                    currentSong = currentSong,
-                    isPlaying = isPlaying,
-                    downloadedIds = downloadedIds,
-                    activeDownloads = activeDownloads,
-                    bottomPadding = bottomPadding,
-                    onBack = { vm.popDetail() },
-                    onPlayAll = vm::playQueue,
-                    onSongMenu = { menuSong = it },
-                    onToggleSave = if (detail is DetailTarget.RemoteCollection) {
-                        { vm.toggleSaveCollection(detail.item) }
-                    } else null,
-                    onDownloadAll = {
-                        val toGet = detailSongs.filter { !it.isLocal && it.id !in downloadedIds }
-                        if (toGet.isEmpty()) {
-                            vm.showNotice("All songs already offline")
-                        } else {
-                            toGet.take(10).forEach { vm.downloadSong(it) }
-                            vm.showNotice("Downloading ${toGet.take(10).size} songs…")
-                        }
-                    },
-                    onDeletePlaylist = if (detail is DetailTarget.UserPlaylist) {
-                        { vm.deletePlaylist(detail.playlistId) }
-                    } else null,
-                    onScanLocal = if (detail == DetailTarget.LocalFiles) {
-                        {
-                            if (ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED) {
-                                vm.scanLocalFiles()
-                            } else {
-                                audioPermLauncher.launch(audioPermission)
+                is DetailRoute -> {
+                    val detail = playlistDetail ?: return@AnimatedContent
+                    PlaylistDetailScreen(
+                        detail = detail,
+                        loading = detailLoading,
+                        error = detailError,
+                        currentTrackId = player.currentTrack?.id,
+                        likedIds = likedIds,
+                        downloadedIds = downloadedIds,
+                        downloadingIds = activeDownloads,
+                        onBack = { vm.popRoute() },
+                        onPlayTrack = { t, ctx -> vm.playTrack(t, ctx) },
+                        onShufflePlay = { list ->
+                            val shuffled = list.shuffled()
+                            if (shuffled.isNotEmpty()) vm.playTrack(shuffled.first(), shuffled)
+                        },
+                        onTrackMore = { menuTrack = it },
+                        onToggleSave = { vm.toggleSaveRemotePlaylistOrAlbum(detail) },
+                        onRenameLocal = {
+                            if (target is DetailRoute.LocalPlaylist) showRenameLocalId = target.localId
+                        },
+                        onDeleteLocal = {
+                            if (target is DetailRoute.LocalPlaylist) vm.deletePlaylist(target.localId)
+                        },
+                        onImportSpotify = {
+                            if (target is DetailRoute.SpotifyList) {
+                                vm.playAllSpotifyImported(target.playlist.name, vm.getSpotifyTracksFor(target.playlist.id))
                             }
-                        }
-                    } else null,
+                        },
+                        bottomPadding = bottomContentPad,
+                    )
+                }
+                AppTab.HOME -> HomeScreen(
+                    state = home,
+                    ytState = ytState,
+                    currentTrackId = player.currentTrack?.id,
+                    onSelectChip = { vm.loadHome(it) },
+                    onRefresh = { vm.loadHome(home.selectedChip, isRefresh = true) },
+                    onOpenCard = { vm.openCard(it) },
+                    onPlayTrack = { t, ctx -> vm.playTrack(t, ctx) },
+                    onOpenSettings = { showSettings = true },
+                    onTrackMore = { menuTrack = it },
+                    bottomPadding = bottomContentPad,
+                )
+                AppTab.SEARCH -> SearchScreen(
+                    state = search,
+                    currentTrackId = player.currentTrack?.id,
+                    likedIds = likedIds,
+                    downloadedIds = downloadedIds,
+                    downloadingIds = activeDownloads,
+                    onQueryChange = { vm.onSearchQueryChange(it) },
+                    onSubmit = { vm.submitSearch(it) },
+                    onSelectFilter = { vm.selectSearchFilter(it) },
+                    onPlayTrack = { t, ctx -> vm.playTrack(t, ctx) },
+                    onOpenCard = { vm.openCard(it) },
+                    onTrackMore = { menuTrack = it },
+                    onRemoveHistory = { vm.removeSearchHistory(it) },
+                    onClearHistory = { vm.clearSearchHistory() },
+                    onOpenDetectedUrl = { vm.openExternalUrl(it) },
+                    onLoadMore = { vm.loadMoreSearch() },
+                    bottomPadding = bottomContentPad,
+                )
+                AppTab.LIBRARY -> LibraryScreen(
+                    state = library,
+                    ytState = ytState,
+                    spState = spState,
+                    onOpenCard = { vm.openCard(it) },
+                    onCreatePlaylist = { createSeedTrack = null; showCreatePlaylist = true },
+                    onCycleSort = { vm.cycleLibrarySort() },
+                    onSelectFilter = { vm.setLibraryFilter(it) },
+                    onOpenYtLogin = { showYtLogin = true },
+                    onSyncYt = { vm.syncYouTubeAccount(false) },
+                    onOpenSpotifyLogin = { showSpotifyLogin = true },
+                    onSyncSpotify = { vm.refreshSpotifyLibrary(false) },
+                    onOpenSettings = { showSettings = true },
+                    bottomPadding = bottomContentPad,
                 )
             }
         }
 
-        // Bottom flush Spotify MiniPlayer + 4-tab navigation bar
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-            currentSong?.let { song ->
-                val frac = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-                SpotifyMiniPlayer(
-                    song = song,
-                    isPlaying = isPlaying,
-                    isBuffering = isBuffering,
-                    isLiked = song.id in likedIds,
-                    progress = frac,
-                    onPlayPause = vm::togglePlayPause,
-                    onNext = vm::next,
-                    onPrevious = vm::previous,
-                    onToggleLike = { vm.toggleLike(song) },
-                    onOpenEq = { showEqualizer = true },
-                    onExpand = { vm.setPlayerVisible(true) },
+        // Bottom Mini-Player + Spotify Nav
+        Column(Modifier.align(Alignment.BottomCenter)) {
+            if (player.currentTrack != null && !showSettings && !showYtLogin && !showSpotifyLogin) {
+                MiniPlayer(
+                    state = player,
+                    isLiked = player.currentTrack!!.id in likedIds,
+                    onOpen = { showNowPlaying = true },
+                    onPlayPause = { SpotifyApp.instance.playerController.togglePlayPause() },
+                    onLike = { vm.toggleLike(player.currentTrack!!) },
+                    onNext = { SpotifyApp.instance.playerController.skipNext() },
+                    onPrev = { SpotifyApp.instance.playerController.skipPrevious() },
                 )
-                Spacer(Modifier.height(4.dp))
             }
-            SpotifyBottomNavBar(
-                selectedTab = selectedTab,
-                onSelectTab = vm::selectTab,
-                onOpenCreate = { showCreateSheet = true },
+            if (!showSettings && !showYtLogin && !showSpotifyLogin) {
+                SpotifyBottomNav(
+                    current = tab,
+                    onSelect = { selected ->
+                        while (vm.popRoute()) Unit
+                        vm.selectTab(selected)
+                    },
+                )
+            }
+        }
+
+        // Settings overlay
+        AnimatedVisibility(showSettings, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+            SettingsScreen(
+                settings = settings,
+                ytState = ytState,
+                spState = spState,
+                onBack = { showSettings = false },
+                onOpenYtLogin = { showYtLogin = true },
+                onSyncYt = { vm.syncYouTubeAccount(false) },
+                onPickChannel = {
+                    vm.loadAccountChannels()
+                    showChannelPicker = true
+                },
+                onSignOutYt = { vm.signOutYouTube() },
+                onOpenSpotifyLogin = { showSpotifyLogin = true },
+                onPasteSpotifyToken = { showPasteSpDc = true },
+                onSyncSpotify = { vm.refreshSpotifyLibrary(false) },
+                onSignOutSpotify = { vm.signOutSpotify() },
+                onSelectQuality = { vm.setQuality(it) },
+                onToggleAutoPlay = { vm.setAutoPlay(it) },
+                onToggleIpv4 = { vm.setPreferIpv4(it) },
+                onToggleEq = { vm.setEqEnabled(it) },
+                onBassChange = { vm.setBassBoost(it) },
+                onLoudnessChange = { vm.setLoudnessBoost(it) },
+                onToggleAod = { vm.setAodEnabled(it) },
+                onClearCache = { vm.clearStreamCaches() },
+                onClearDownloads = { vm.clearAllDownloads() },
+                onClearSearchHistory = { vm.clearSearchHistory() },
             )
         }
 
-        // Slide-in Profile Drawer
-        ProfileDrawer(
-            visible = showDrawer,
-            ytAccountState = ytAccountState,
-            ytSyncing = ytSyncing,
-            onDismiss = { showDrawer = false },
-            onOpenYtLogin = { showYtLogin = true },
-            onOpenSpotifyLogin = { showSpotifyLogin = true },
-            onSyncYt = { vm.syncYouTubeAccount(showSuccessToast = true) },
-            onSignOutYt = vm::signOutYouTube,
-            onOpenLink = { showLinkDialog = true },
-            onOpenHistory = { vm.openDetail(DetailTarget.History) },
-            onOpenDownloads = { vm.openDetail(DetailTarget.Downloads) },
-            onOpenLocalFiles = openLocalFiles,
-            onOpenEqualizer = { showEqualizer = true },
-            onOpenSettings = { vm.selectTab(RootTab.SETTINGS) },
-        )
-
-        // Fullscreen Scrollable Now Playing Sheet (solid opaque slide-up, zero bleed-through)
-        AnimatedVisibility(
-            visible = showPlayer && currentSong != null,
-            enter = slideInVertically(
-                animationSpec = tween(
-                    durationMillis = 280,
-                    easing = FastOutSlowInEasing,
-                ),
-                initialOffsetY = { it },
-            ),
-            exit = slideOutVertically(
-                animationSpec = tween(
-                    durationMillis = 240,
-                    easing = FastOutSlowInEasing,
-                ),
-                targetOffsetY = { it },
-            ),
-        ) {
-            currentSong?.let { song ->
-                NowPlayingScreen(
-                    song = song,
-                    artistCard = currentArtistCard,
-                    isPlaying = isPlaying,
-                    isBuffering = isBuffering,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    queue = queue,
-                    queueIndex = queueIndex,
-                    shuffleEnabled = shuffleEnabled,
-                    repeatMode = repeatMode,
-                    isLiked = song.id in likedIds,
-                    isDownloaded = song.id in downloadedIds,
-                    lyricsResult = lyrics,
-                    lyricsLoading = lyricsLoading,
-                    sleepRemaining = sleepRemaining,
-                    onClose = { vm.setPlayerVisible(false) },
-                    onPlayPause = vm::togglePlayPause,
-                    onNext = vm::next,
-                    onPrevious = vm::previous,
-                    onSeekFraction = vm::seekToFraction,
-                    onSeekMs = vm::seekToMs,
-                    onToggleLike = { vm.toggleLike(song) },
-                    onEnsureLiked = { vm.ensureLiked(song) },
-                    onDownload = { vm.downloadSong(song) },
-                    onToggleShuffle = vm::toggleShuffle,
-                    onCycleRepeat = vm::cycleRepeat,
-                    onJumpToQueue = vm::jumpToQueueIndex,
-                    onClearQueue = vm::clearUpcomingQueue,
-                    onOpenMenu = { menuSong = song },
-                    onOpenArtist = { name -> vm.openArtistByName(name) },
-                    onOpenEqualizer = { showEqualizer = true },
-                    onOpenSleepTimer = { showSleepTimer = true },
-                )
-            }
+        // Opaque Full-screen Now Playing Player
+        AnimatedVisibility(showNowPlaying, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+            NowPlayingScreen(
+                state = player,
+                isLiked = player.currentTrack?.id in likedIds,
+                lyrics = lyrics,
+                lyricsLoading = lyricsLoading,
+                aodEnabled = settings.aodEnabled,
+                onDismiss = { showNowPlaying = false },
+                onPlayPause = { SpotifyApp.instance.playerController.togglePlayPause() },
+                onNext = { SpotifyApp.instance.playerController.skipNext() },
+                onPrev = { SpotifyApp.instance.playerController.skipPrevious() },
+                onSeek = { SpotifyApp.instance.playerController.seekTo(it) },
+                onToggleLike = { player.currentTrack?.let { vm.toggleLike(it) } },
+                onDoubleTapLike = { player.currentTrack?.let { vm.ensureLiked(it) } },
+                onToggleShuffle = { SpotifyApp.instance.playerController.toggleShuffle() },
+                onCycleRepeat = { SpotifyApp.instance.playerController.cycleRepeat() },
+                onSpeedChange = { SpotifyApp.instance.playerController.setSpeed(it) },
+                onSleepTimer = { SpotifyApp.instance.playerController.setSleepTimer(it) },
+                onSkipQueueIndex = { SpotifyApp.instance.playerController.skipToQueueIndex(it) },
+                onRemoveQueueIndex = { SpotifyApp.instance.playerController.removeFromQueue(it) },
+                onOpenArtist = player.currentTrack?.artistId?.let { aid ->
+                    {
+                        showNowPlaying = false
+                        vm.openRoute(DetailRoute.Artist(aid, player.currentTrack?.artist.orEmpty(), null))
+                    }
+                },
+                onShare = { player.currentTrack?.let(shareTrack) },
+                onMore = { menuTrack = player.currentTrack },
+            )
         }
 
-        // In-App YouTube Music Sign-In overlay
-        AnimatedVisibility(
-            visible = showYtLogin,
-            enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it },
-            exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it },
-        ) {
-            com.ankush.spotify.ui.screens.YouTubeMusicLoginScreen(
-                onSignedIn = { session ->
+        // WebView auth screens
+        if (showYtLogin) {
+            YtMusicLoginScreen(
+                onCaptured = { session ->
                     showYtLogin = false
                     vm.onYouTubeSignedIn(session)
                 },
                 onClose = { showYtLogin = false },
             )
         }
-
-        // In-App Spotify Login & Playlist/Likes Importer overlay
-        AnimatedVisibility(
-            visible = showSpotifyLogin,
-            enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it },
-            exit = slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it },
-        ) {
-            com.ankush.spotify.ui.screens.SpotifyWebImportScreen(
-                onImportLink = { url ->
+        if (showSpotifyLogin) {
+            SpotifyLoginScreen(
+                onCaptured = { spDc ->
                     showSpotifyLogin = false
-                    vm.importSpotifyLink(url)
-                },
-                onImportScrapedTracks = { title, tracks, intoLiked ->
-                    showSpotifyLogin = false
-                    vm.importSpotifyTracks(title, tracks, intoLiked)
+                    vm.onSpotifyTokenCaptured(spDc)
                 },
                 onClose = { showSpotifyLogin = false },
             )
         }
-    }
 
-    if (showCreateSheet) {
-        CreateSheet(
-            onDismiss = { showCreateSheet = false },
-            onCreatePlaylist = { showCreatePlaylist = true },
-            onOpenSpotifyLogin = { showSpotifyLogin = true },
-            onOpenLink = { showLinkDialog = true },
-            onOpenLocalFiles = openLocalFiles,
-            onOpenDownloads = { vm.openDetail(DetailTarget.Downloads) },
+        SnackbarHost(
+            hostState = snackbarHost,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = if (showNowPlaying) 70.dp else bottomContentPad),
         )
     }
 
-    if (showCreatePlaylist) {
-        CreatePlaylistDialog(
-            onDismiss = { showCreatePlaylist = false },
-            onCreate = { vm.createPlaylist(it) },
+    // Dialogs & bottom sheets
+    menuTrack?.let { track ->
+        val localRoute = backStack.lastOrNull() as? DetailRoute.LocalPlaylist
+        SongActionsSheet(
+            track = track,
+            isLiked = track.id in likedIds,
+            isDownloaded = track.id in downloadedIds,
+            showRemoveFromPlaylist = localRoute != null,
+            onDismiss = { menuTrack = null },
+            onLike = { vm.toggleLike(track) },
+            onAddToPlaylist = { pickerTrack = track },
+            onPlayNext = { SpotifyApp.instance.playerController.addNext(track) },
+            onStartRadio = { vm.startRadio(track) },
+            onDownload = { vm.downloadTrack(track) },
+            onRemoveDownload = { vm.removeDownload(track.id) },
+            onOpenArtist = track.artistId?.let { aid ->
+                { vm.openRoute(DetailRoute.Artist(aid, track.artist, null)) }
+            },
+            onRemoveFromPlaylist = {
+                localRoute?.let { vm.removeTrackFromPlaylist(it.localId, track) }
+            },
+            onShare = { shareTrack(track) },
         )
     }
 
-    if (showLinkDialog) {
-        YouTubeLinkDialog(
-            onDismiss = { showLinkDialog = false },
-            onOpenSongOrPlaylist = { raw, importPl -> vm.openYouTubeLink(raw, importPlaylist = importPl) },
-            onOpenSpotifyLogin = { showSpotifyLogin = true },
-        )
-    }
-
-    menuSong?.let { s ->
-        val plTarget = activeDetail as? DetailTarget.UserPlaylist
-        SongMenuSheet(
-            song = s,
-            isLiked = s.id in likedIds,
-            isDownloaded = s.id in downloadedIds,
-            sleepRemaining = sleepRemaining,
-            speed = speed,
-            onDismiss = { menuSong = null },
-            onToggleLike = { vm.toggleLike(s) },
-            onAddToPlaylist = { playlistTargetSong = s },
-            onRemoveFromPlaylist = if (plTarget != null) {
-                { vm.removeSongFromPlaylist(plTarget.playlistId, s) }
-            } else null,
-            onPlayNext = { vm.addToQueueNext(s) },
-            onAddToQueue = { vm.addToQueueEnd(s) },
-            onStartRadio = { vm.startRadioFromSong(s) },
-            onOpenArtist = { vm.openArtistByName(s.artist) },
-            onDownload = { vm.downloadSong(s) },
-            onOpenEqualizer = { showEqualizer = true },
-            onOpenSpeed = { showSpeed = true },
-            onOpenSleepTimer = { showSleepTimer = true },
-            onShare = {
-                val link = if (!s.isLocal) "https://music.youtube.com/watch?v=${s.id}" else s.title
-                context.startActivity(
-                    Intent.createChooser(
-                        Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "${s.title} — ${s.artist}\n$link")
-                        },
-                        "Share song",
-                    ),
-                )
+    pickerTrack?.let { track ->
+        PlaylistPickerSheet(
+            playlists = library.localPlaylists,
+            onDismiss = { pickerTrack = null },
+            onSelect = { id -> vm.addTrackToPlaylist(id, track) },
+            onCreateNew = {
+                createSeedTrack = track
+                showCreatePlaylist = true
             },
         )
     }
 
-    playlistTargetSong?.let { s ->
-        AddToPlaylistSheet(
-            playlists = playlists,
-            onDismiss = { playlistTargetSong = null },
-            onCreateNew = { showCreatePlaylist = true },
-            onPick = { pl -> vm.addSongToPlaylist(pl.id, s) },
+    if (showCreatePlaylist) {
+        TextInputDialog(
+            title = "New playlist",
+            placeholder = "Playlist name",
+            confirmLabel = "Create",
+            onDismiss = { showCreatePlaylist = false },
+            onConfirm = { name -> vm.createPlaylist(name, createSeedTrack) },
         )
     }
 
-    if (showEqualizer) {
-        EqualizerSheet(
-            enabled = eqEnabled,
-            preset = eqPreset,
-            bands = eqBands,
-            bassBoost = bassBoost,
-            loudnessGain = loudnessGain,
-            onToggleEnabled = vm::setEqEnabled,
-            onSelectPreset = vm::setEqPreset,
-            onBandChange = vm::setEqBand,
-            onBassChange = vm::setBassBoost,
-            onLoudnessChange = vm::setLoudnessBoost,
-            onDismiss = { showEqualizer = false },
+    showRenameLocalId?.let { id ->
+        TextInputDialog(
+            title = "Rename playlist",
+            placeholder = "New name",
+            initialValue = playlistDetail?.title.orEmpty(),
+            confirmLabel = "Rename",
+            onDismiss = { showRenameLocalId = null },
+            onConfirm = { name -> vm.renamePlaylist(id, name) },
         )
     }
 
-    if (showSpeed) {
-        SpeedSheet(
-            currentSpeed = speed,
-            onSelect = vm::setPlaybackSpeed,
-            onDismiss = { showSpeed = false },
+    if (showPasteSpDc) {
+        TextInputDialog(
+            title = "Paste Spotify sp_dc cookie",
+            placeholder = "AQD...",
+            confirmLabel = "Connect",
+            onDismiss = { showPasteSpDc = false },
+            onConfirm = { token -> vm.onSpotifyTokenCaptured(token) },
         )
     }
 
-    if (showSleepTimer) {
-        SleepTimerSheet(
-            remaining = sleepRemaining,
-            onSelect = vm::setSleepTimer,
-            onDismiss = { showSleepTimer = false },
+    if (showChannelPicker) {
+        ChannelPickerDialog(
+            channels = channels,
+            onDismiss = { showChannelPicker = false },
+            onPick = { ch -> vm.selectBrandChannel(ch) },
         )
     }
 }

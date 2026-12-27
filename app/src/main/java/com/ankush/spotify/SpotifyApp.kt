@@ -1,62 +1,97 @@
 package com.ankush.spotify
 
 import android.app.Application
-import com.ankush.spotify.data.LocalDatabase
-import com.ankush.spotify.data.LocalMediaScanner
-import com.ankush.spotify.data.LyricsRepository
-import com.ankush.spotify.data.OfflineDownloadManager
-import com.ankush.spotify.data.OkHttpNewPipeDownloader
-import com.ankush.spotify.data.SettingsStore
-import com.ankush.spotify.data.SpotifyImportClient
-import com.ankush.spotify.data.YouTubeMusicAccountClient
-import com.ankush.spotify.data.YouTubeMusicAuthManager
-import com.ankush.spotify.data.YouTubeMusicEngine
-import com.ankush.spotify.playback.EqualizerManager
-import org.schabi.newpipe.extractor.NewPipe
-import org.schabi.newpipe.extractor.localization.ContentCountry
-import org.schabi.newpipe.extractor.localization.Localization
+import com.ankush.spotify.core.data.AppDatabase
+import com.ankush.spotify.core.data.AppSettings
+import com.ankush.spotify.core.data.OfflineDownloader
+import com.ankush.spotify.core.lyrics.LyricsEngine
+import com.ankush.spotify.core.network.HttpStack
+import com.ankush.spotify.core.playback.PlayerController
+import com.ankush.spotify.core.spotify.SpotifyAuthStore
+import com.ankush.spotify.core.spotify.SpotifyClient
+import com.ankush.spotify.core.spotify.SpotifyTrackMatcher
+import com.ankush.spotify.core.spotify.SpotifyWebTokenProvider
+import com.ankush.spotify.core.ytmusic.PlaybackTracker
+import com.ankush.spotify.core.ytmusic.StreamEngine
+import com.ankush.spotify.core.ytmusic.YtMusicEngine
+import com.ankush.spotify.core.ytmusic.YtSessionStore
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 
-class SpotifyApp : Application() {
+class SpotifyApp : Application(), SingletonImageLoader.Factory {
 
-    lateinit var database: LocalDatabase
+    lateinit var settings: AppSettings
         private set
-    lateinit var settings: SettingsStore
+    lateinit var db: AppDatabase
         private set
-    lateinit var engine: YouTubeMusicEngine
+    lateinit var ytSession: YtSessionStore
         private set
-    lateinit var spotifyImport: SpotifyImportClient
+    lateinit var ytEngine: YtMusicEngine
         private set
-    lateinit var ytAuth: YouTubeMusicAuthManager
+    lateinit var streamEngine: StreamEngine
         private set
-    lateinit var ytAccount: YouTubeMusicAccountClient
+    lateinit var playbackTracker: PlaybackTracker
         private set
-    lateinit var lyrics: LyricsRepository
+    lateinit var offlineDownloader: OfflineDownloader
         private set
-    lateinit var downloads: OfflineDownloadManager
+    lateinit var lyricsEngine: LyricsEngine
         private set
-    lateinit var localScanner: LocalMediaScanner
+    lateinit var spotifyAuth: SpotifyAuthStore
         private set
-    lateinit var equalizer: EqualizerManager
+    lateinit var spotifyTokens: SpotifyWebTokenProvider
+        private set
+    lateinit var spotifyClient: SpotifyClient
+        private set
+    lateinit var spotifyMatcher: SpotifyTrackMatcher
+        private set
+    lateinit var playerController: PlayerController
         private set
 
     override fun onCreate() {
         super.onCreate()
-        ytAuth = YouTubeMusicAuthManager(this)
-        runCatching {
-            NewPipe.init(
-                OkHttpNewPipeDownloader(cookieProvider = { ytAuth.cookie }),
-                Localization("en", "IN"),
-                ContentCountry("IN"),
-            )
-        }
-        database = LocalDatabase(this)
-        settings = SettingsStore(this)
-        engine = YouTubeMusicEngine()
-        spotifyImport = SpotifyImportClient(engine)
-        ytAccount = YouTubeMusicAccountClient(ytAuth)
-        lyrics = LyricsRepository()
-        downloads = OfflineDownloadManager(this, database, engine, settings)
-        localScanner = LocalMediaScanner(this)
-        equalizer = EqualizerManager(settings)
+        instance = this
+
+        settings = AppSettings(this)
+        db = AppDatabase(this)
+        ytSession = YtSessionStore(this)
+        ytEngine = YtMusicEngine(ytSession)
+        streamEngine = StreamEngine(
+            context = this,
+            ytEngine = ytEngine,
+            session = ytSession,
+            qualityProvider = { settings.state.value.audioQuality },
+        )
+        playbackTracker = PlaybackTracker(ytEngine, ytSession)
+        offlineDownloader = OfflineDownloader(this, db, streamEngine)
+        lyricsEngine = LyricsEngine(ytEngine)
+
+        spotifyAuth = SpotifyAuthStore(this)
+        spotifyTokens = SpotifyWebTokenProvider(this, spotifyAuth)
+        spotifyClient = SpotifyClient(spotifyAuth, spotifyTokens)
+        spotifyMatcher = SpotifyTrackMatcher(ytEngine)
+
+        playerController = PlayerController(
+            context = this,
+            db = db,
+            settings = settings,
+            ytEngine = ytEngine,
+            streamEngine = streamEngine,
+            playbackTracker = playbackTracker,
+        )
+
+        // Pre-warm InnerTubeX & QuackJS off the UI thread so first play is fast.
+        streamEngine.prewarmAsync()
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context)
+            .components { add(OkHttpNetworkFetcherFactory(callFactory = { HttpStack.okHttp })) }
+            .build()
+
+    companion object {
+        lateinit var instance: SpotifyApp
+            private set
     }
 }
